@@ -149,7 +149,7 @@ export async function getComprehensiveAIContext(
         take: 10,
       });
       entityContext += "\n--- CHI TIẾT CÁC LỚP HỌC ---\n" +
-        classesInfo.map((c) => `- Lớp ${c.name}: Sĩ số ${c._count.students} học sinh, GVCN: ${c.homeroomTeacher?.user?.name || "Chưa phân công"}`).join("\n");
+        classesInfo.map((c) => `- Lớp ${c.name} [id=${c.id}]: Sĩ số ${c._count.students} học sinh, GVCN: ${c.homeroomTeacher?.user?.name || "Chưa phân công"}`).join("\n");
     }
 
     if (!isStudent && (lowerQuery.includes("học sinh") || lowerQuery.includes("em ") || lowerQuery.includes("khen"))) {
@@ -162,7 +162,7 @@ export async function getComprehensiveAIContext(
         },
       });
       entityContext += "\n--- DANH SÁCH HỌC SINH ---\n" +
-        topStudents.map((s) => `- HS ${s.user.name} (${s.classRoom?.name || "Chưa phân lớp"})`).join("\n");
+        topStudents.map((s) => `- HS ${s.user.name} (${s.classRoom?.name || "Chưa phân lớp"}) [id=${s.id}]`).join("\n");
     }
 
     if (!isStudent && (lowerQuery.includes("giáo viên") || lowerQuery.includes("thầy") || lowerQuery.includes("cô"))) {
@@ -174,23 +174,23 @@ export async function getComprehensiveAIContext(
         },
       });
       entityContext += "\n--- CÁN BỘ GIÁO VIÊN ---\n" +
-        teachersInfo.map((t) => `- GV: ${t.user.name}`).join("\n");
+        teachersInfo.map((t) => `- GV: ${t.user.name} [id=${t.id}]`).join("\n");
     }
 
     const schoolPointCtx = schoolPoints
-      .map((sp) => `- Điểm ${sp.name} (${sp.campus.name}): ${sp.distanceKm ?? 0}km, Quản lý: ${sp.managerName || "N/A"}`)
+      .map((sp) => `- Điểm ${sp.name} (${sp.campus.name}) [id=${sp.id}]: ${sp.distanceKm ?? 0}km, Quản lý: ${sp.managerName || "N/A"}`)
       .join("\n");
 
     const warningsCtx = warnings.length > 0
-      ? warnings.map((w) => `- [Mức ${w.level}] ${w.title} (${w.category})`).join("\n")
+      ? warnings.map((w) => `- [Mức ${w.level}] ${w.title} (${w.category}) [id=${w.id}]`).join("\n")
       : "Không có cảnh báo hoạt động nào.";
 
     const subsCtx = substitutes.length > 0
-      ? substitutes.map((s) => `- Tiết ${s.period} môn ${s.subjectName}: GV ${s.originalTeacher} nghỉ -> GV ${s.substituteTeacher} dạy thay (${s.status})`).join("\n")
+      ? substitutes.map((s) => `- Tiết ${s.period} môn ${s.subjectName}: GV ${s.originalTeacher} nghỉ -> GV ${s.substituteTeacher} dạy thay (${s.status}) [id=${s.id}]`).join("\n")
       : "Hôm nay chưa có điều chuyển dạy thay.";
 
     const commendCtx = recentCommendations.length > 0
-      ? recentCommendations.map((c) => `- HS ${c.student.user.name}: "${c.description}" (bởi ${c.reportedBy})`).join("\n")
+      ? recentCommendations.map((c) => `- HS ${c.student.user.name}: "${c.description}" (bởi ${c.reportedBy}) [id=${c.id}]`).join("\n")
       : "Chưa có ghi nhận tuyên dương gần đây.";
 
     if (isStudent) {

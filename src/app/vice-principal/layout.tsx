@@ -36,6 +36,7 @@ import NavTooltip from "@/components/layout/NavTooltip";
 import MobileBottomNav from "@/components/layout/MobileBottomNav";
 import MobileDrawer from "@/components/layout/MobileDrawer";
 import { LayoutProvider, useSidebar } from "@/context/LayoutContext";
+import { FloatingAIChatWidget } from "@/components/ui/FloatingAIChatWidget";
 
 type MenuItem = {
   label: string;
@@ -407,6 +408,8 @@ function VicePrincipalLayoutInner({ children }: { children: React.ReactNode }) {
           onOpenMenu={() => setMobileOpen(true)}
           isMenuOpen={isMobileOpen}
         />
+
+        <FloatingAIChatWidget userRole="VICE_PRINCIPAL" />
       </div>
     </div>
   );

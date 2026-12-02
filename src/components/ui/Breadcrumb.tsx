@@ -32,6 +32,7 @@ const labelMap: Record<string, string> = {
   journals: "Sổ đầu bài",
   "lesson-plans": "Giáo án",
   "principal-ai": "Trợ lý AI",
+  "ai-config": "Cấu hình AI OmniRoute",
   "substitute-dispatch": "Phân công dạy thay",
   "audit-log": "Nhật ký kiểm toán",
   "data-lock": "Khóa sổ dữ liệu",

@@ -56,6 +56,7 @@ const commands: CommandItem[] = [
   { id: "journals", label: "Sổ đầu bài", category: "Hồ sơ sổ sách", href: "/admin/journals", icon: FileBarChart, keywords: ["so dau bai", "lop"] },
   { id: "lesson-plans", label: "Giáo án & Phê duyệt", category: "Hồ sơ sổ sách", href: "/admin/lesson-plans", icon: BookOpen, keywords: ["giao an", "phe duyet"] },
   { id: "principal-ai", label: "Tư vấn & Cảnh báo AI", category: "Trợ lý AI", href: "/admin/principal-ai", icon: Bot, keywords: ["ai", "canh bao", "tu van"] },
+  { id: "ai-config", label: "Cấu hình AI OmniRoute", category: "Trợ lý AI", href: "/admin/ai-config", icon: Bot, keywords: ["ai", "omniroute", "cau hinh", "api", "tunnel"] },
   { id: "substitute-dispatch", label: "Bố trí dạy thay AI", category: "Trợ lý AI", href: "/admin/substitute-dispatch", icon: UserCheck, keywords: ["day thay", "phan cong"] },
   { id: "audit-log", label: "Nhật ký kiểm toán", category: "Bảo mật & Kiểm soát", href: "/admin/audit-log", icon: ScrollText, keywords: ["nhat ky", "kiet toan", "audit"] },
   { id: "data-lock", label: "Khóa sổ dữ liệu", category: "Bảo mật & Kiểm soát", href: "/admin/data-lock", icon: Lock, keywords: ["khoa so", "cuoi ky"] },

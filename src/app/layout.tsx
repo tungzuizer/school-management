@@ -10,6 +10,8 @@ const beVietnamPro = Be_Vietnam_Pro({
   display: "swap",
 });
 
+export const maxDuration = 60;
+
 export const metadata: Metadata = {
   title: "Hệ thống Quản lý Trường học",
   description: "School Management System - Quản lý trường học, giáo viên, học sinh",

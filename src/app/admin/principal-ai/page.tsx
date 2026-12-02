@@ -252,6 +252,7 @@ interface Message {
   sender: "user" | "ai";
   text: string;
   timestamp: string;
+  fallbackReason?: string | null;
   grounded?: AIGroundedResponse;
   recommendation?: {
     summary: string;
@@ -401,6 +402,7 @@ export default function PrincipalAIPage() {
           sender: "ai",
           text: result.data.text || result.data.recommendation?.summary || "Đã phân tích xong.",
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          fallbackReason: result.data.fallbackReason,
           grounded: result.data.grounded,
           recommendation: result.data.recommendation,
         };
@@ -637,6 +639,14 @@ export default function PrincipalAIPage() {
                   )}
 
                   <div className={`max-w-3xl space-y-4 ${msg.sender === "user" ? "items-end" : "items-start"}`}>
+                    {msg.sender === "ai" && msg.fallbackReason && (
+                      <div className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <span>
+                          <strong>Đang dùng chế độ mẫu nội bộ (chưa kết nối OmniRoute):</strong> {msg.fallbackReason}
+                        </span>
+                      </div>
+                    )}
                     {/* User Text / AI Intro text */}
                     {msg.sender === "user" ? (
                       <div className="p-4 rounded-2xl text-sm bg-blue-600 text-white font-medium rounded-tr-none shadow-sm">

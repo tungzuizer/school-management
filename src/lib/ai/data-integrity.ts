@@ -375,6 +375,55 @@ export async function verifyAIGrounding(
         return { recordId, verified: true, table: "StudentJourneySnapshot" };
       }
 
+      // 8. Additional school entities surfaced by AI data engine (optional in unit test mocks)
+      const dbAny = prisma as unknown as Record<
+        string,
+        { findUnique?: (args: { where: { id: string }; include?: Record<string, unknown>; select?: Record<string, unknown> }) => Promise<Record<string, unknown> | null> } | undefined
+      >;
+
+      if (typeof dbAny.schoolPoint?.findUnique === "function") {
+        const sp = await dbAny.schoolPoint.findUnique({
+          where: { id: recordId },
+          include: { campus: { select: { schoolId: true } } },
+        });
+        const campusObj = sp?.campus as { schoolId?: string } | undefined;
+        if (sp && (!campusObj?.schoolId || campusObj.schoolId === tenantContext.schoolId)) {
+          return { recordId, verified: true, table: "SchoolPoint" };
+        }
+      }
+
+      if (typeof dbAny.substituteAssignment?.findUnique === "function") {
+        const sub = await dbAny.substituteAssignment.findUnique({
+          where: { id: recordId },
+          select: { id: true },
+        });
+        if (sub) {
+          return { recordId, verified: true, table: "SubstituteAssignment" };
+        }
+      }
+
+      if (typeof dbAny.incident?.findUnique === "function") {
+        const inc = await dbAny.incident.findUnique({
+          where: { id: recordId },
+          include: { classRoom: { select: { schoolId: true } } },
+        });
+        const clsObj = inc?.classRoom as { schoolId?: string } | undefined;
+        if (inc && (!clsObj?.schoolId || clsObj.schoolId === tenantContext.schoolId)) {
+          return { recordId, verified: true, table: "Incident" };
+        }
+      }
+
+      if (typeof dbAny.teacher?.findUnique === "function") {
+        const teacher = await dbAny.teacher.findUnique({
+          where: { id: recordId },
+          include: { user: { select: { schoolId: true } } },
+        });
+        const usrObj = teacher?.user as { schoolId?: string } | undefined;
+        if (teacher && (!usrObj?.schoolId || usrObj.schoolId === tenantContext.schoolId)) {
+          return { recordId, verified: true, table: "Teacher" };
+        }
+      }
+
       return { recordId, verified: false };
     } catch {
       return { recordId, verified: false };

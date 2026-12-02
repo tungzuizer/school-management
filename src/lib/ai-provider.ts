@@ -25,6 +25,7 @@ export interface AIChatResult {
   text: string;
   error: string | null;
   provider?: "omniroute" | "gemini" | "offline-fallback";
+  fallbackReason?: string | null;
 }
 
 function isLocalhostUrl(url: string): boolean {
@@ -275,6 +276,7 @@ export async function aiChatCompletion(params: AIChatParams): Promise<AIChatResu
     text: localResponse,
     error: null,
     provider: "offline-fallback",
+    fallbackReason: omnirouteError,
   };
 }
 

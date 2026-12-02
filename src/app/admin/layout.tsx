@@ -51,6 +51,7 @@ import NavTooltip from "@/components/layout/NavTooltip";
 import MobileBottomNav from "@/components/layout/MobileBottomNav";
 import MobileDrawer from "@/components/layout/MobileDrawer";
 import { LayoutProvider, useSidebar } from "@/context/LayoutContext";
+import { FloatingAIChatWidget } from "@/components/ui/FloatingAIChatWidget";
 
 type MenuItem = {
   label: string;
@@ -137,6 +138,7 @@ const superAdminMenuGroups: MenuGroup[] = [
       { label: "Học bạ số & CSDL Quốc gia", href: "/admin/transcripts", icon: FileSpreadsheet },
       { label: "Thiết bị số & Cơ sở vật chất", href: "/admin/equipment", icon: Building2 },
       { label: "Nhật ký kiểm toán & Bảo mật", href: "/admin/audit-log", icon: ShieldAlert },
+      { label: "Cấu hình AI OmniRoute", href: "/admin/ai-config", icon: Bot, badge: "AI" },
       { label: "Thông báo & Chỉ đạo toàn website", href: "/admin/notifications", icon: Bell },
     ],
   },
@@ -208,6 +210,7 @@ const principalMenuGroups: MenuGroup[] = [
       { label: "Duyệt học bạ", href: "/admin/transcripts", icon: FileSpreadsheet },
       { label: "Cơ sở & Phân hiệu", href: "/admin/campuses", icon: Building2 },
       { label: "Thiết bị số & CSVC", href: "/admin/equipment", icon: Building2 },
+      { label: "Cấu hình AI OmniRoute", href: "/admin/ai-config", icon: Bot, badge: "AI" },
       { label: "Thông báo trường", href: "/admin/notifications", icon: Bell },
     ],
   },
@@ -556,6 +559,10 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
           onOpenMenu={() => setMobileOpen(true)}
           isMenuOpen={isMobileOpen}
         />
+
+        {pathname !== "/admin/principal-ai" && pathname !== "/admin/ai-config" && (
+          <FloatingAIChatWidget userRole="ADMIN" />
+        )}
       </div>
     </div>
   );

@@ -9,6 +9,7 @@ type Message = {
   sender: "user" | "ai";
   text: string;
   timestamp: string;
+  warning?: string | null;
 };
 
 type Props = {
@@ -84,11 +85,18 @@ export function FloatingAIChatWidget({ userRole = "TEACHER" }: Props) {
         }));
       const res = await askGeneralAI(query, userRole, history);
       nextMsgIdRef.current += 1;
+      const offlineWarning =
+        res.success && "provider" in res && res.provider === "offline-fallback"
+          ? ("fallbackReason" in res && res.fallbackReason
+              ? res.fallbackReason
+              : "Đang dùng phản hồi mẫu ngoại tuyến (chưa kết nối OmniRoute).")
+          : null;
       const aiMsg: Message = {
         id: `msg-${nextMsgIdRef.current}`,
         sender: "ai",
         text: res.success ? res.text : `⚠️ ${res.error || "Đã xảy ra lỗi kết nối AI."}`,
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        warning: offlineWarning,
       };
       setMessages((prev) => [...prev, aiMsg]);
     } catch {
@@ -215,6 +223,11 @@ export function FloatingAIChatWidget({ userRole = "TEACHER" }: Props) {
                   }`}
                 >
                   <p className="whitespace-pre-line">{msg.text}</p>
+                  {msg.warning && (
+                    <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10px] leading-snug">
+                      ⚠️ {msg.warning}
+                    </div>
+                  )}
                   <span
                     className={`text-[9px] block mt-1 ${
                       msg.sender === "user" ? "text-blue-100 text-right" : "text-slate-400"

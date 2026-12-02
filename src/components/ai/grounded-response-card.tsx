@@ -44,8 +44,8 @@ export function GroundedResponseCard({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs text-slate-700 leading-relaxed">
-          {grounded.missingDataReason || grounded.rawText}
+        <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+          {grounded.rawText || grounded.missingDataReason}
         </div>
       </div>
     );
@@ -84,6 +84,12 @@ export function GroundedResponseCard({
             ))}
           </div>
         </div>
+
+        {grounded.rawText && (
+          <div className="bg-white border border-red-200/70 rounded-xl p-4 text-xs text-slate-800 leading-relaxed whitespace-pre-wrap">
+            {grounded.rawText}
+          </div>
+        )}
       </div>
     );
   }
