@@ -15,15 +15,48 @@ export interface AIChatParams {
   model?: string;
   max_tokens?: number;
   temperature?: number;
+  timeoutMs?: number;
+  strictDataIntegrity?: boolean;
+  requireLiveProvider?: boolean;
 }
 
 export interface AIChatResult {
   success: boolean;
   text: string;
   error: string | null;
+  provider?: "omniroute" | "gemini" | "offline-fallback";
+}
+
+function isLocalhostUrl(url: string): boolean {
+  const lower = url.toLowerCase();
+  return (
+    lower.includes("://localhost") ||
+    lower.includes("://127.0.0.1") ||
+    lower.startsWith("localhost:") ||
+    lower.startsWith("127.0.0.1:")
+  );
+}
+
+export function maskApiKey(key?: string | null): string {
+  const trimmed = (key || "").trim();
+  if (!trimmed || trimmed === "CHANGEME") return "";
+  if (trimmed.length <= 10) return "••••" + trimmed.slice(-2);
+  return `${trimmed.slice(0, 7)}••••${trimmed.slice(-4)}`;
 }
 
 export async function getAISettings() {
+  const isCloudRuntime = process.env.VERCEL === "1" || process.env.NODE_ENV === "production";
+  const defaultLocalBase = isCloudRuntime ? "" : "http://127.0.0.1:20128/v1";
+
+  const normalizeBase = (rawBase?: string) => {
+    const base = (rawBase || "").trim();
+    if (!base) return defaultLocalBase;
+    if (isCloudRuntime && isLocalhostUrl(base)) {
+      return "";
+    }
+    return base;
+  };
+
   try {
     const settings = await prisma.systemSetting.findMany({
       where: {
@@ -36,21 +69,15 @@ export async function getAISettings() {
       settingsMap[s.key] = s.value;
     });
 
-    let apiBase =
+    const rawConfiguredBase =
       settingsMap["OMNIROUTE_API_BASE"] ||
       process.env.OMNIROUTE_API_BASE ||
       process.env.OPENAI_API_BASE ||
-      "https://epicedial-fixtureless-imogene.ngrok-free.dev/v1";
-
-    if (
-      (apiBase.includes("localhost") || apiBase.includes("127.0.0.1")) &&
-      (process.env.VERCEL === "1" || process.env.NODE_ENV === "production")
-    ) {
-      apiBase = "https://epicedial-fixtureless-imogene.ngrok-free.dev/v1";
-    }
+      "";
 
     return {
-      apiBase,
+      apiBase: normalizeBase(rawConfiguredBase),
+      isLocalUrlOnCloud: Boolean(rawConfiguredBase && isCloudRuntime && isLocalhostUrl(rawConfiguredBase)),
       apiKey:
         settingsMap["OMNIROUTE_API_KEY"] ||
         process.env.OMNIROUTE_API_KEY ||
@@ -63,16 +90,10 @@ export async function getAISettings() {
         "antigravity/gemini-2.5-flash-lite",
     };
   } catch {
-    let apiBase = process.env.OMNIROUTE_API_BASE || process.env.OPENAI_API_BASE || "https://epicedial-fixtureless-imogene.ngrok-free.dev/v1";
-    if (
-      (apiBase.includes("localhost") || apiBase.includes("127.0.0.1")) &&
-      (process.env.VERCEL === "1" || process.env.NODE_ENV === "production")
-    ) {
-      apiBase = "https://epicedial-fixtureless-imogene.ngrok-free.dev/v1";
-    }
-
+    const rawConfiguredBase = process.env.OMNIROUTE_API_BASE || process.env.OPENAI_API_BASE || "";
     return {
-      apiBase,
+      apiBase: normalizeBase(rawConfiguredBase),
+      isLocalUrlOnCloud: Boolean(rawConfiguredBase && isCloudRuntime && isLocalhostUrl(rawConfiguredBase)),
       apiKey: process.env.OMNIROUTE_API_KEY || process.env.OPENAI_API_KEY || "CHANGEME",
       model: process.env.OMNIROUTE_MODEL || process.env.OPENAI_MODEL || "antigravity/gemini-2.5-flash-lite",
     };
@@ -86,21 +107,16 @@ export async function aiChatCompletion(params: AIChatParams): Promise<AIChatResu
       success: true,
       text: localResponse,
       error: null,
+      provider: "offline-fallback",
     };
   }
 
   const currentSettings = await getAISettings();
 
   const apiKey = currentSettings.apiKey;
-  let rawBase = currentSettings.apiBase.trim().replace(/\/$/, "");
-
-  const endpoint = rawBase.endsWith("/chat/completions")
-    ? rawBase
-    : rawBase.endsWith("/v1")
-    ? rawBase + "/chat/completions"
-    : rawBase + "/v1/chat/completions";
-
+  const rawBase = currentSettings.apiBase.trim().replace(/\/$/, "");
   const model = params.model || currentSettings.model;
+  const strictDataIntegrity = params.strictDataIntegrity !== false;
 
   let messages =
     params.messages ||
@@ -114,72 +130,113 @@ export async function aiChatCompletion(params: AIChatParams): Promise<AIChatResu
     };
   }
 
-  // Ensure AI Data Integrity Policy is injected into system messages & PII is scrubbed from user input
+  // Scrub PII from non-system messages; only enforce strict record-ID policy when requested
   const hasSystemPrompt = messages.some((m) => m.role === "system");
-  if (!hasSystemPrompt) {
-    messages = [
-      { role: "system", content: AI_DATA_INTEGRITY_SYSTEM_PROMPT },
-      ...messages.map((m) => ({
-        ...m,
-        content: m.role !== "system" ? anonymizePIIForAI(m.content) : m.content,
-      })),
-    ];
-  } else {
-    messages = messages.map((m) => {
-      if (m.role === "system") {
-        if (!m.content.includes("AI DATA INTEGRITY POLICY")) {
-          return {
-            ...m,
-            content: `${AI_DATA_INTEGRITY_SYSTEM_PROMPT}\n\n${m.content}`,
-          };
+  if (strictDataIntegrity) {
+    if (!hasSystemPrompt) {
+      messages = [
+        { role: "system", content: AI_DATA_INTEGRITY_SYSTEM_PROMPT },
+        ...messages.map((m) => ({
+          ...m,
+          content: m.role !== "system" ? anonymizePIIForAI(m.content) : m.content,
+        })),
+      ];
+    } else {
+      messages = messages.map((m) => {
+        if (m.role === "system") {
+          if (!m.content.includes("AI DATA INTEGRITY POLICY")) {
+            return {
+              ...m,
+              content: `${AI_DATA_INTEGRITY_SYSTEM_PROMPT}\n\n${m.content}`,
+            };
+          }
+          return m;
         }
-        return m;
-      }
-      return {
-        ...m,
-        content: anonymizePIIForAI(m.content),
-      };
-    });
+        return {
+          ...m,
+          content: anonymizePIIForAI(m.content),
+        };
+      });
+    }
+  } else {
+    messages = messages.map((m) => ({
+      ...m,
+      content: m.role !== "system" ? anonymizePIIForAI(m.content) : m.content,
+    }));
   }
 
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4000);
+  let omnirouteError: string | null = null;
+  if (!rawBase) {
+    omnirouteError = currentSettings.isLocalUrlOnCloud
+      ? "URL OmniRoute đang để localhost/127.0.0.1 nên server Vercel không thể gọi về thiết bị của bạn. Hãy dùng URL HTTPS từ Cloudflare Tunnel hoặc ngrok."
+      : "Chưa cấu hình URL OmniRoute (OMNIROUTE_API_BASE). Hãy nhập URL tunnel HTTPS tại /admin/ai-config.";
+  } else {
+    const endpoint = rawBase.endsWith("/chat/completions")
+      ? rawBase
+      : rawBase.endsWith("/v1")
+      ? rawBase + "/chat/completions"
+      : rawBase + "/v1/chat/completions";
 
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + apiKey,
-        "bypass-tunnel-reminder": "true",
-        "ngrok-skip-browser-warning": "true",
-        "User-Agent": "SchoolManagementAI/1.0",
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: params.max_tokens || 2048,
-        temperature: params.temperature ?? 0.7,
-        stream: false,
-        messages,
-      }),
-      signal: controller.signal,
-    });
+    const defaultTimeout = Number(process.env.OMNIROUTE_TIMEOUT_MS) || 25000;
+    const timeoutMs = Math.max(1000, Math.min(55000, params.timeoutMs ?? defaultTimeout));
 
-    clearTimeout(timeoutId);
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-    if (response.ok) {
-      const data = await response.json();
-      const text =
-        data?.choices?.[0]?.message?.content ||
-        data?.candidates?.[0]?.content?.parts?.[0]?.text ||
-        "";
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + apiKey,
+          "bypass-tunnel-reminder": "true",
+          "ngrok-skip-browser-warning": "true",
+          "User-Agent": "SchoolManagementAI/1.0",
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: params.max_tokens || 2048,
+          temperature: params.temperature ?? 0.7,
+          stream: false,
+          messages,
+        }),
+        signal: controller.signal,
+      });
 
-      if (text) {
-        return { success: true, text, error: null };
+      clearTimeout(timeoutId);
+
+      if (response.ok) {
+        const data = await response.json();
+        const text =
+          data?.choices?.[0]?.message?.content ||
+          data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+          "";
+
+        if (text) {
+          return { success: true, text, error: null, provider: "omniroute" };
+        }
+        omnirouteError = "OmniRoute phản hồi thành công nhưng nội dung trả về rỗng.";
+      } else {
+        const errBody = await response.text().catch(() => "");
+        omnirouteError = `OmniRoute trả về HTTP ${response.status}${errBody ? `: ${errBody.slice(0, 180)}` : ""}`;
       }
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const isTimeout = error instanceof Error && error.name === "AbortError";
+      omnirouteError = isTimeout
+        ? `Quá thời gian chờ OmniRoute (${timeoutMs}ms). Kiểm tra lại tunnel trên điện thoại hoặc chọn model phản hồi nhanh hơn.`
+        : `Không kết nối được OmniRoute (${endpoint}): ${msg}`;
+      console.error("[OmniRoute Connection Error]:", error);
     }
-  } catch (error) {
-    console.error("[OmniRoute Connection Error]:", error);
+  }
+
+  if (params.requireLiveProvider) {
+    return {
+      success: false,
+      text: "",
+      error: omnirouteError || "Không thể kết nối tới máy chủ OmniRoute.",
+      provider: "offline-fallback",
+    };
   }
 
   const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
@@ -204,7 +261,7 @@ export async function aiChatCompletion(params: AIChatParams): Promise<AIChatResu
         const geminiData = await geminiRes.json();
         const text = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (text) {
-          return { success: true, text, error: null };
+          return { success: true, text, error: null, provider: "gemini" };
         }
       }
     } catch (geminiErr) {
@@ -217,6 +274,7 @@ export async function aiChatCompletion(params: AIChatParams): Promise<AIChatResu
     success: true,
     text: localResponse,
     error: null,
+    provider: "offline-fallback",
   };
 }
 

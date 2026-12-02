@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { Bot, Sparkles, X, Send, RefreshCw, Loader2, Minimize2 } from "lucide-react";
+import { Bot, X, Send, RefreshCw, Loader2, Minimize2 } from "lucide-react";
 import { askGeneralAI } from "@/lib/ai-actions";
 
 type Message = {
@@ -32,6 +32,7 @@ export function FloatingAIChatWidget({ userRole = "TEACHER" }: Props) {
   ]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const nextMsgIdRef = useRef(0);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -61,8 +62,9 @@ export function FloatingAIChatWidget({ userRole = "TEACHER" }: Props) {
     const query = textToSend || input;
     if (!query.trim() || loading) return;
 
+    nextMsgIdRef.current += 1;
     const userMsg: Message = {
-      id: Date.now().toString(),
+      id: `msg-${nextMsgIdRef.current}`,
       sender: "user",
       text: query,
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
@@ -73,19 +75,28 @@ export function FloatingAIChatWidget({ userRole = "TEACHER" }: Props) {
     setLoading(true);
 
     try {
-      const res = await askGeneralAI(query, userRole);
+      const history = messages
+        .filter((m) => m.id !== "init")
+        .slice(-6)
+        .map((m) => ({
+          role: m.sender === "user" ? ("user" as const) : ("assistant" as const),
+          content: m.text,
+        }));
+      const res = await askGeneralAI(query, userRole, history);
+      nextMsgIdRef.current += 1;
       const aiMsg: Message = {
-        id: (Date.now() + 1).toString(),
+        id: `msg-${nextMsgIdRef.current}`,
         sender: "ai",
         text: res.success ? res.text : `⚠️ ${res.error || "Đã xảy ra lỗi kết nối AI."}`,
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       };
       setMessages((prev) => [...prev, aiMsg]);
     } catch {
+      nextMsgIdRef.current += 1;
       setMessages((prev) => [
         ...prev,
         {
-          id: (Date.now() + 1).toString(),
+          id: `msg-${nextMsgIdRef.current}`,
           sender: "ai",
           text: "⚠️ Không thể kết nối với Trợ lý AI. Vui lòng thử lại sau.",
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),

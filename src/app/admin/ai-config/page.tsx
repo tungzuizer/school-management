@@ -12,14 +12,14 @@ import {
   Server,
   Key,
   Cpu,
-  RefreshCw,
   Sparkles,
   HelpCircle,
 } from "lucide-react";
 
 export default function AIConfigPage() {
-  const [apiBase, setApiBase] = useState("https://epicedial-fixtureless-imogene.ngrok-free.dev/v1");
-  const [apiKey, setApiKey] = useState("CHANGEME");
+  const [apiBase, setApiBase] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [hasStoredKey, setHasStoredKey] = useState(false);
   const [model, setModel] = useState("antigravity/gemini-2.5-flash-lite");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -35,12 +35,15 @@ export default function AIConfigPage() {
       if (res.success && res.settings) {
         setApiBase(res.settings.apiBase);
         setApiKey(res.settings.apiKey);
+        setHasStoredKey(Boolean(res.settings.hasApiKey));
         setModel(res.settings.model);
+      } else if (res.error) {
+        showToast(res.error, "error");
       }
       setLoading(false);
     }
     load();
-  }, []);
+  }, [showToast]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,6 +53,11 @@ export default function AIConfigPage() {
 
     if (res.success) {
       showToast("Đã lưu cấu hình OmniRoute AI thành công!", "success");
+      const refreshed = await getAISettingsConfig();
+      if (refreshed.success && refreshed.settings) {
+        setApiKey(refreshed.settings.apiKey);
+        setHasStoredKey(Boolean(refreshed.settings.hasApiKey));
+      }
     } else {
       showToast(res.error || "Lưu cấu hình thất bại", "error");
     }
@@ -108,27 +116,27 @@ export default function AIConfigPage() {
       <div className="p-4 bg-amber-50 border-2 border-amber-300 rounded-3xl text-xs text-amber-950 space-y-2 shadow-2xs">
         <div className="flex items-center gap-2 font-bold text-sm text-amber-900">
           <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
-          Giải thích lỗi: "Không thể kết nối đến máy chủ OmniRoute API (http://localhost:20128/v1). Chi tiết: fetch failed"
+          Giải thích lỗi: &ldquo;Không thể kết nối đến máy chủ OmniRoute API (http://localhost:20128/v1). Chi tiết: fetch failed&rdquo;
         </div>
         <p className="leading-relaxed">
           Báo lỗi này xuất hiện vì <strong>trang web đang chạy trực tuyến trên Vercel Cloud (máy chủ đám mây)</strong>. Khi Vercel gọi vào <code className="bg-amber-200/70 font-mono px-1 rounded">localhost:20128</code>, máy chủ Vercel ở bên Mỹ đang tự tìm cổng 20128 của chính nó chứ <strong>không thể nối dây mạng về máy tính cá nhân của bạn</strong>.
         </p>
 
         <div className="bg-white p-3.5 rounded-2xl border border-amber-200 space-y-2">
-          <p className="font-bold text-amber-900">🛠️ CÁCH SỬA 1 (Dùng Ngrok / Localtunnel nối máy bạn với Vercel):</p>
+          <p className="font-bold text-amber-900">🛠️ CÁCH SỬA 1 (Dùng Cloudflare Tunnel hoặc Ngrok nối thiết bị chạy OmniRoute với Vercel):</p>
           <ol className="list-decimal pl-5 space-y-1 text-slate-700">
-            <li>Mở Terminal trên máy bạn (nơi đang bật OmniRoute 20128) và gõ lệnh:
+            <li>Trên máy tính hoặc điện thoại (Termux đang chạy OmniRoute cổng 20128), bật tunnel HTTPS cố định:
               <code className="block bg-slate-900 text-emerald-400 p-2 rounded-xl font-mono my-1 font-bold">
-                npx localtunnel --port 20128
+                cloudflared tunnel --url http://127.0.0.1:20128
               </code>
             </li>
-            <li>Terminal sẽ cấp cho bạn một đường link online, ví dụ: <code className="font-mono text-indigo-700 font-bold">https://happy-fish-88.loca.lt</code></li>
-            <li>Dán đường link đó vào ô <strong>1. Đường dẫn URL Cổng OmniRoute</strong> bên dưới dạng:
+            <li>Hoặc dùng ngrok static domain: <code className="font-mono text-indigo-700 font-bold">ngrok http --domain=ten-domain.ngrok-free.app 20128</code></li>
+            <li>Dán đường link HTTPS đó vào ô <strong>1. Đường dẫn URL Cổng OmniRoute</strong> bên dưới dạng:
               <code className="block bg-indigo-50 text-indigo-900 p-1.5 rounded font-mono my-1 font-bold">
-                https://happy-fish-88.loca.lt/v1
+                https://omni.tenmiencuaban.com/v1
               </code>
             </li>
-            <li>Bấm <strong>"💾 Lưu Cấu Hình"</strong> và <strong>"⚡ Thử kết nối AI"</strong> -&gt; Thành công 100%!</li>
+            <li>Bấm <strong>&ldquo;💾 Lưu Cấu Hình&rdquo;</strong> và <strong>&ldquo;⚡ Thử kết nối AI&rdquo;</strong> để xác nhận kết nối thật!</li>
           </ol>
         </div>
       </div>
@@ -163,7 +171,7 @@ export default function AIConfigPage() {
 
           {testResult.success ? (
             <p className="mt-1 font-mono bg-white/80 p-2.5 rounded-xl border border-emerald-200">
-              "{testResult.text}"
+              &ldquo;{testResult.text}&rdquo;
             </p>
           ) : (
             <p className="mt-1 font-mono bg-white/80 p-2.5 rounded-xl border border-rose-200 text-rose-800">
@@ -222,12 +230,12 @@ export default function AIConfigPage() {
             type="text"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
-            placeholder="sk-omniroute-your-key"
+            placeholder={hasStoredKey ? "Đã lưu API Key (nhập key mới nếu muốn thay đổi)" : "sk-..."}
             className="w-full p-3 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500"
-            required
+            required={!hasStoredKey}
           />
           <p className="text-[11px] text-slate-500">
-            Khóa API cấp bởi OmniRoute hoặc OpenAI (vd: <code className="bg-slate-100 px-1 py-0.5 rounded">sk-omniroute-...</code>).
+            Khóa API cấp bởi OmniRoute hoặc OpenAI (vd: <code className="bg-slate-100 px-1 py-0.5 rounded">sk-...</code>). Để nguyên giá trị đã che (<code className="bg-slate-100 px-1 py-0.5 rounded">••••</code>) nếu chỉ muốn giữ key cũ.
           </p>
         </div>
 
@@ -277,8 +285,8 @@ export default function AIConfigPage() {
           </div>
           <ul className="list-disc pl-4 space-y-0.5 text-indigo-800">
             <li>Bạn có thể nhập các thông số trực tiếp tại giao diện Web này mà không cần sửa file server hay khởi động lại web.</li>
-            <li>Bấm <strong>"⚡ Thử kết nối AI"</strong> ở góc trên bên phải để kiểm tra đường truyền thực tế.</li>
-            <li>Khi bấm <strong>"💾 Lưu Cấu Hình"</strong>, toàn bộ các tính năng AI trên web sẽ tự động sử dụng cấu hình mới nhất!</li>
+            <li>Bấm <strong>&ldquo;⚡ Thử kết nối AI&rdquo;</strong> ở góc trên bên phải để kiểm tra đường truyền thực tế.</li>
+            <li>Khi bấm <strong>&ldquo;💾 Lưu Cấu Hình&rdquo;</strong>, toàn bộ các tính năng AI trên web sẽ tự động sử dụng cấu hình mới nhất!</li>
           </ul>
         </div>
 

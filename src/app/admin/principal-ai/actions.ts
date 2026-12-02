@@ -22,10 +22,14 @@ export async function askPrincipalAI(
   query: string,
   historyMessages?: { role: "user" | "assistant"; content: string }[]
 ) {
-  const dbContext = await getComprehensiveAIContext(query);
   const tenantCtx = await getTenantContext();
   const schoolId = tenantCtx?.schoolId || "";
   const campusId = tenantCtx?.campusId || undefined;
+  const dbContext = await getComprehensiveAIContext(query, {
+    schoolId: schoolId || undefined,
+    campusId,
+    userRole: tenantCtx?.userRole,
+  });
 
   const systemPrompt = `${AI_DATA_INTEGRITY_SYSTEM_PROMPT}
 

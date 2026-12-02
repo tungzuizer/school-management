@@ -3,25 +3,42 @@
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { aiChatCompletion, getAISettings } from "@/lib/ai-provider";
+import { aiChatCompletion, getAISettings, maskApiKey } from "@/lib/ai-provider";
 import { recordAuditLog } from "@/lib/audit-logger";
 import { revalidatePath } from "next/cache";
 
-export async function getAISettingsConfig() {
+const AI_CONFIG_ALLOWED_ROLES = new Set(["ADMIN", "SUPER_ADMIN"]);
+
+async function requireAiConfigAdmin() {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
-    return { success: false, error: "Chưa đăng nhập" };
+    throw new Error("Chưa đăng nhập");
   }
+  if (!AI_CONFIG_ALLOWED_ROLES.has(session.user.role)) {
+    throw new Error("Chỉ Hiệu trưởng (ADMIN) hoặc Quản trị viên hệ thống mới có quyền cấu hình AI.");
+  }
+  return session;
+}
 
-  const settings = await getAISettings();
-  return {
-    success: true,
-    settings: {
-      apiBase: settings.apiBase,
-      apiKey: settings.apiKey,
-      model: settings.model,
-    },
-  };
+export async function getAISettingsConfig() {
+  try {
+    await requireAiConfigAdmin();
+    const settings = await getAISettings();
+    const maskedApiKey = maskApiKey(settings.apiKey);
+
+    return {
+      success: true,
+      settings: {
+        apiBase: settings.apiBase,
+        apiKey: maskedApiKey,
+        hasApiKey: Boolean(maskedApiKey),
+        model: settings.model,
+      },
+    };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Không thể tải cấu hình AI";
+    return { success: false, error: message };
+  }
 }
 
 export async function saveAISettingsConfig(data: {
@@ -30,32 +47,54 @@ export async function saveAISettingsConfig(data: {
   model: string;
 }) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user?.id) {
-      return { success: false, error: "Chưa đăng nhập" };
-    }
+    const session = await requireAiConfigAdmin();
 
-    const cleanBase = data.apiBase.trim();
+    const cleanBase = data.apiBase.trim().replace(/\/$/, "");
     const cleanKey = data.apiKey.trim();
     const cleanModel = data.model.trim();
 
-    await prisma.$transaction([
+    if (!cleanBase) {
+      return { success: false, error: "Vui lòng nhập URL Cổng OmniRoute" };
+    }
+    try {
+      const parsedUrl = new URL(cleanBase);
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        return { success: false, error: "URL OmniRoute phải bắt đầu bằng http:// hoặc https://" };
+      }
+    } catch {
+      return { success: false, error: "URL OmniRoute không hợp lệ (vd: https://omni.tenmien.com/v1)" };
+    }
+
+    if (!cleanModel) {
+      return { success: false, error: "Vui lòng nhập tên Mô hình AI" };
+    }
+
+    const ops = [
       prisma.systemSetting.upsert({
         where: { key: "OMNIROUTE_API_BASE" },
         update: { value: cleanBase },
         create: { key: "OMNIROUTE_API_BASE", value: cleanBase },
       }),
       prisma.systemSetting.upsert({
-        where: { key: "OMNIROUTE_API_KEY" },
-        update: { value: cleanKey },
-        create: { key: "OMNIROUTE_API_KEY", value: cleanKey },
-      }),
-      prisma.systemSetting.upsert({
         where: { key: "OMNIROUTE_MODEL" },
         update: { value: cleanModel },
         create: { key: "OMNIROUTE_MODEL", value: cleanModel },
       }),
-    ]);
+    ];
+
+    // Only overwrite stored API key if user actually entered a new non-masked key
+    const isMaskedOrEmpty = !cleanKey || cleanKey.includes("••••") || cleanKey === "CHANGEME";
+    if (!isMaskedOrEmpty) {
+      ops.push(
+        prisma.systemSetting.upsert({
+          where: { key: "OMNIROUTE_API_KEY" },
+          update: { value: cleanKey },
+          create: { key: "OMNIROUTE_API_KEY", value: cleanKey },
+        })
+      );
+    }
+
+    await prisma.$transaction(ops);
 
     await recordAuditLog({
       userId: session.user.id,
@@ -71,32 +110,46 @@ export async function saveAISettingsConfig(data: {
     revalidatePath("/admin/principal-ai");
 
     return { success: true };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Error saving AI settings:", error);
-    return { success: false, error: "Lỗi lưu cấu hình: " + (error.message || "") };
+    const message = error instanceof Error ? error.message : "";
+    return { success: false, error: "Lỗi lưu cấu hình: " + message };
   }
 }
 
 export async function testAIConnection() {
+  try {
+    await requireAiConfigAdmin();
+  } catch (error: unknown) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Không có quyền kiểm tra kết nối",
+      latencyMs: 0,
+    };
+  }
+
   const startTime = Date.now();
   const result = await aiChatCompletion({
-    prompt: "Xin chào! Bạn là Trợ lý AI Quản lý Giáo dục. Hãy giới thiệu bản thân và xác nhận kết nối hệ thống OmniRoute thành công trong 2-3 câu chuyên nghiệp.",
-    max_tokens: 500,
-    temperature: 0.7,
+    prompt: "Xin chào! Hãy xác nhận kết nối OmniRoute thành công bằng 1-2 câu tiếng Việt ngắn gọn.",
+    max_tokens: 300,
+    temperature: 0.3,
+    timeoutMs: 20000,
+    strictDataIntegrity: false,
+    requireLiveProvider: true,
   });
   const latencyMs = Date.now() - startTime;
 
-  if (result.success) {
+  if (result.success && result.provider === "omniroute") {
     return {
       success: true,
       text: result.text,
       latencyMs,
     };
-  } else {
-    return {
-      success: false,
-      error: result.error || "Lỗi không xác định",
-      latencyMs,
-    };
   }
+
+  return {
+    success: false,
+    error: result.error || "Không thể kết nối trực tiếp tới OmniRoute.",
+    latencyMs,
+  };
 }

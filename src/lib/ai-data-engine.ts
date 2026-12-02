@@ -1,16 +1,70 @@
 import prisma from "@/lib/prisma";
+import type { Prisma } from "@prisma/client";
+import { resolveValidCampusId, resolveValidSchoolId } from "@/lib/tenant-resolver";
+
+export interface AIContextScopeOptions {
+  schoolId?: string;
+  campusId?: string;
+  userRole?: string;
+}
 
 /**
  * Dynamic Database Context Engine
  * Synthesizes real-time metrics, attendance, classes, teachers, students,
- * substitute assignments, early warnings, and commendations for the AI.
+ * substitute assignments, early warnings, and commendations for the AI,
+ * strictly scoped to the caller's tenant and role.
  */
-export async function getComprehensiveAIContext(query: string): Promise<string> {
+export async function getComprehensiveAIContext(
+  query: string,
+  scope?: AIContextScopeOptions
+): Promise<string> {
   try {
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
     const todayEnd = new Date();
     todayEnd.setHours(23, 59, 59, 999);
+
+    const role = scope?.userRole || "USER";
+    const isStudent = role === "STUDENT";
+    const isVP = role === "VICE_PRINCIPAL";
+
+    const validSchoolId = scope?.schoolId
+      ? await resolveValidSchoolId(scope.schoolId)
+      : undefined;
+    const validCampusId =
+      isVP && scope?.campusId
+        ? await resolveValidCampusId(scope.campusId, { schoolId: validSchoolId })
+        : undefined;
+
+    const classScopeWhere: Prisma.ClassRoomWhereInput = {};
+    if (validSchoolId) classScopeWhere.schoolId = validSchoolId;
+    if (validCampusId) classScopeWhere.campusId = validCampusId;
+
+    const hasClassScope = Object.keys(classScopeWhere).length > 0;
+    const studentWhere: Prisma.StudentWhereInput = { status: "STUDYING" };
+    if (hasClassScope) {
+      studentWhere.OR = [
+        { classRoom: classScopeWhere },
+        ...(validSchoolId ? [{ user: { schoolId: validSchoolId } }] : []),
+      ];
+    }
+
+    const teacherWhere: Prisma.TeacherWhereInput = {};
+    if (validSchoolId || validCampusId) {
+      teacherWhere.user = {
+        ...(validSchoolId ? { schoolId: validSchoolId } : {}),
+        ...(validCampusId ? { campusId: validCampusId } : {}),
+      };
+    }
+
+    const schoolPointWhere: Prisma.SchoolPointWhereInput = {};
+    if (validCampusId) {
+      schoolPointWhere.campusId = validCampusId;
+    } else if (validSchoolId) {
+      schoolPointWhere.campus = { schoolId: validSchoolId };
+    }
+
+    const attendanceScope = hasClassScope ? { classRoom: classScopeWhere } : {};
 
     const [
       totalStudents,
@@ -25,48 +79,55 @@ export async function getComprehensiveAIContext(query: string): Promise<string> 
       warnings,
       recentCommendations,
     ] = await Promise.all([
-      prisma.student.count({ where: { status: "STUDYING" } }),
-      prisma.classRoom.count(),
-      prisma.teacher.count(),
+      prisma.student.count({ where: studentWhere }),
+      prisma.classRoom.count({ where: classScopeWhere }),
+      prisma.teacher.count({ where: teacherWhere }),
       prisma.schoolPoint.findMany({
+        where: schoolPointWhere,
         include: { campus: true },
         orderBy: { distanceKm: "asc" },
       }),
       prisma.attendance.findMany({
-        where: { date: { gte: todayStart, lte: todayEnd }, status: "PRESENT" },
+        where: { date: { gte: todayStart, lte: todayEnd }, status: "PRESENT", ...attendanceScope },
         select: { studentId: true },
         distinct: ["studentId"],
       }),
       prisma.attendance.findMany({
-        where: { date: { gte: todayStart, lte: todayEnd }, status: "ABSENT_EXCUSED" },
+        where: { date: { gte: todayStart, lte: todayEnd }, status: "ABSENT_EXCUSED", ...attendanceScope },
         select: { studentId: true },
         distinct: ["studentId"],
       }),
       prisma.attendance.findMany({
-        where: { date: { gte: todayStart, lte: todayEnd }, status: "ABSENT_UNEXCUSED" },
+        where: { date: { gte: todayStart, lte: todayEnd }, status: "ABSENT_UNEXCUSED", ...attendanceScope },
         select: { studentId: true },
         distinct: ["studentId"],
       }),
       prisma.attendance.findMany({
-        where: { date: { gte: todayStart, lte: todayEnd }, status: "LATE" },
+        where: { date: { gte: todayStart, lte: todayEnd }, status: "LATE", ...attendanceScope },
         select: { studentId: true },
         distinct: ["studentId"],
       }),
-      prisma.substituteAssignment.findMany({
-        where: { date: { gte: todayStart, lte: todayEnd } },
-        take: 10,
-      }),
-      prisma.earlyWarning.findMany({
-        where: { isResolved: false },
-        orderBy: { createdAt: "desc" },
-        take: 5,
-      }),
-      prisma.incident.findMany({
-        where: { type: "COMMENDATION" },
-        include: { student: { include: { user: { select: { name: true } } } } },
-        orderBy: { date: "desc" },
-        take: 5,
-      }),
+      isStudent
+        ? Promise.resolve([])
+        : prisma.substituteAssignment.findMany({
+            where: { date: { gte: todayStart, lte: todayEnd } },
+            take: 10,
+          }),
+      isStudent
+        ? Promise.resolve([])
+        : prisma.earlyWarning.findMany({
+            where: { isResolved: false },
+            orderBy: { createdAt: "desc" },
+            take: 5,
+          }),
+      isStudent
+        ? Promise.resolve([])
+        : prisma.incident.findMany({
+            where: { type: "COMMENDATION", ...(hasClassScope ? { classRoom: classScopeWhere } : {}) },
+            include: { student: { include: { user: { select: { name: true } } } } },
+            orderBy: { date: "desc" },
+            take: 5,
+          }),
     ]);
 
     const presentCount = presentRecords.length;
@@ -78,8 +139,9 @@ export async function getComprehensiveAIContext(query: string): Promise<string> 
     let entityContext = "";
     const lowerQuery = query.toLowerCase();
 
-    if (lowerQuery.includes("lớp") || lowerQuery.includes("sĩ số")) {
+    if (!isStudent && (lowerQuery.includes("lớp") || lowerQuery.includes("sĩ số"))) {
       const classesInfo = await prisma.classRoom.findMany({
+        where: classScopeWhere,
         include: {
           homeroomTeacher: { include: { user: { select: { name: true } } } },
           _count: { select: { students: true } },
@@ -90,8 +152,9 @@ export async function getComprehensiveAIContext(query: string): Promise<string> 
         classesInfo.map((c) => `- Lớp ${c.name}: Sĩ số ${c._count.students} học sinh, GVCN: ${c.homeroomTeacher?.user?.name || "Chưa phân công"}`).join("\n");
     }
 
-    if (lowerQuery.includes("học sinh") || lowerQuery.includes("em ") || lowerQuery.includes("khen")) {
+    if (!isStudent && (lowerQuery.includes("học sinh") || lowerQuery.includes("em ") || lowerQuery.includes("khen"))) {
       const topStudents = await prisma.student.findMany({
+        where: studentWhere,
         take: 10,
         include: {
           user: { select: { name: true } },
@@ -102,8 +165,9 @@ export async function getComprehensiveAIContext(query: string): Promise<string> 
         topStudents.map((s) => `- HS ${s.user.name} (${s.classRoom?.name || "Chưa phân lớp"})`).join("\n");
     }
 
-    if (lowerQuery.includes("giáo viên") || lowerQuery.includes("thầy") || lowerQuery.includes("cô")) {
+    if (!isStudent && (lowerQuery.includes("giáo viên") || lowerQuery.includes("thầy") || lowerQuery.includes("cô"))) {
       const teachersInfo = await prisma.teacher.findMany({
+        where: teacherWhere,
         take: 10,
         include: {
           user: { select: { name: true } },
@@ -128,6 +192,14 @@ export async function getComprehensiveAIContext(query: string): Promise<string> 
     const commendCtx = recentCommendations.length > 0
       ? recentCommendations.map((c) => `- HS ${c.student.user.name}: "${c.description}" (bởi ${c.reportedBy})`).join("\n")
       : "Chưa có ghi nhận tuyên dương gần đây.";
+
+    if (isStudent) {
+      return `=== THÔNG TIN CHUNG NHÀ TRƯỜNG (${new Date().toLocaleDateString("vi-VN")}) ===
+- Tổng số Học sinh đang học: ${totalStudents} em
+- Tổng số Lớp học: ${totalClasses} lớp
+- Tổng số Giáo viên: ${totalTeachers} thầy/cô
+- Số điểm trường: ${schoolPoints.length} điểm`;
+    }
 
     return `=== CƠ SỞ DỮ LIỆU HỆ THỐNG TRƯỜNG HỌC REAL-TIME (${new Date().toLocaleDateString("vi-VN")}) ===
 1. QUY MÔ & TỔNG QUAN:
