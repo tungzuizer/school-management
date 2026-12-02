@@ -55,7 +55,7 @@ export const DEMO_ACCOUNTS_MAP: Record<string, DemoAccountMetadata> = {
     districtWardCodeHint: "LC-XABAOTHANG",
     districtWardNameHint: "UBND Xã Bảo Thắng",
   },
-  "hieutruong.thpholu@gmail.com": {
+  "hieutruong@gmail.com": {
     role: "ADMIN",
     name: "ThS. Trần Thị Thanh Hà (Hiệu trưởng)",
     schoolHint: "Phố Lu",
@@ -137,13 +137,13 @@ export const DEMO_ACCOUNTS_MAP: Record<string, DemoAccountMetadata> = {
     name: "Cô Đào Thị Linh (Tổ trưởng Tổ Đặc thù)",
     schoolHint: "Phố Lu",
   },
-  "giaovien.thpholu@gmail.com": {
+  "giaovien@gmail.com": {
     role: "TEACHER",
     name: "Cô Nguyễn Thu Hằng (GVCN 1A1)",
     schoolHint: "Phố Lu",
     campusHint: "Trung tâm",
   },
-  "hocsinh.thpholu@gmail.com": {
+  "hocsinh@gmail.com": {
     role: "STUDENT",
     name: "Nguyễn Minh Khang (Lớp 1A1)",
     schoolHint: "Phố Lu",
@@ -174,10 +174,22 @@ export const DEMO_ACCOUNTS_MAP: Record<string, DemoAccountMetadata> = {
     name: "ThS. Trần Thị Thanh Hà (Hiệu trưởng)",
     schoolHint: "Phố Lu",
   },
-  "hieutruong@gmail.com": {
+  "hieutruong.thpholu@gmail.com": {
     role: "ADMIN",
     name: "ThS. Trần Thị Thanh Hà (Hiệu trưởng)",
     schoolHint: "Phố Lu",
+  },
+  "giaovien.thpholu@gmail.com": {
+    role: "TEACHER",
+    name: "Cô Nguyễn Thu Hằng (GVCN 1A1)",
+    schoolHint: "Phố Lu",
+    campusHint: "Trung tâm",
+  },
+  "hocsinh.thpholu@gmail.com": {
+    role: "STUDENT",
+    name: "Nguyễn Minh Khang (Lớp 1A1)",
+    schoolHint: "Phố Lu",
+    campusHint: "Trung tâm",
   },
   "principal@school.edu.vn": {
     role: "ADMIN",
@@ -240,6 +252,12 @@ export const DEMO_ACCOUNTS_MAP: Record<string, DemoAccountMetadata> = {
 
 // Danh mục tài khoản demo nghiệp vụ chuẩn được miễn trừ yêu cầu đổi mật khẩu lần đầu
 export const DEMO_EXEMPT_EMAILS = new Set(Object.keys(DEMO_ACCOUNTS_MAP));
+
+const LEGACY_DEMO_EMAIL_ALIASES: Record<string, string> = {
+  "hieutruong.thpholu@gmail.com": "hieutruong@gmail.com",
+  "giaovien.thpholu@gmail.com": "giaovien@gmail.com",
+  "hocsinh.thpholu@gmail.com": "hocsinh@gmail.com",
+};
 
 // Mật khẩu demo chuẩn hóa được chấp nhận mặc định cho các tài khoản demo
 export const DEMO_ACCEPTED_PASSWORDS = new Set([
@@ -332,6 +350,14 @@ export const authOptions: NextAuthOptions = {
             user = await prisma.user.findUnique({
               where: { email: rawEmail },
             });
+          }
+          if (!user) {
+            const aliasEmail = LEGACY_DEMO_EMAIL_ALIASES[email] || LEGACY_DEMO_EMAIL_ALIASES[rawEmail];
+            if (aliasEmail) {
+              user = await prisma.user.findUnique({
+                where: { email: aliasEmail },
+              });
+            }
           }
         } catch (err) {
           console.error("Auth DB Query Error:", err);

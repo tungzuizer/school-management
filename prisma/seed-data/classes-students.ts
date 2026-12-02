@@ -258,7 +258,7 @@ export async function seedClassesAndStudents(
 
       // Email / username
       let stEmail = isDemoStudent
-        ? "hocsinh.thpholu@gmail.com"
+        ? "hocsinh@gmail.com"
         : `${studentCode.toLowerCase()}@thpholu.edu.vn`;
 
       if (seenEmails.has(stEmail)) {

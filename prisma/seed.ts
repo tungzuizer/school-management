@@ -315,9 +315,9 @@ async function main() {
   console.log("   2. Giám đốc Sở GD&ĐT Lào Cai: admin.sogd.laocai@gmail.com / 123456");
   console.log("   3. Phòng GD&ĐT Huyện Bảo Thắng: gd.baothang@gmail.com / 123456");
   console.log("   4. UBND Xã Bảo Thắng: ubnd.baothang@gmail.com / 123456");
-  console.log("   5. Hiệu trưởng TH Phố Lu: hieutruong.thpholu@gmail.com / 123456");
-  console.log("   6. Giáo viên Mẫu (TH Phố Lu): giaovien.thpholu@gmail.com / 123456");
-  console.log("   7. Học sinh Mẫu (Lớp 1A1): hocsinh.thpholu@gmail.com / 123456");
+  console.log("   5. Hiệu trưởng TH Phố Lu: hieutruong@gmail.com / 123456");
+  console.log("   6. Giáo viên Mẫu (TH Phố Lu): giaovien@gmail.com / 123456");
+  console.log("   7. Học sinh Mẫu (Lớp 1A1): hocsinh@gmail.com / 123456");
   console.log("   ── THCS Trần Phú ──");
   console.log(`   8. Hiệu trưởng THCS Trần Phú: ${tranPhuResult.principalUser?.email || "N/A"} / 123456`);
   tranPhuResult.vpUsers.forEach((vp, i) => {

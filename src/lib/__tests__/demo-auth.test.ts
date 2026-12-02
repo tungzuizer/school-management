@@ -104,6 +104,7 @@ describe("16 Demo Accounts Authentication & Password Verification", () => {
       "admin.sogd.laocai@gmail.com",
       "gd.baothang@gmail.com",
       "ubnd.baothang@gmail.com",
+      "hieutruong@gmail.com",
       "hieutruong.thpholu@gmail.com",
       "ketoan.thpholu@gmail.com",
       "pht.trungtam@gmail.com",
@@ -119,6 +120,8 @@ describe("16 Demo Accounts Authentication & Password Verification", () => {
       "to.khoi4@gmail.com",
       "to.khoi5@gmail.com",
       "to.dacthu@gmail.com",
+      "giaovien@gmail.com",
+      "hocsinh@gmail.com",
       "giaovien.thpholu@gmail.com",
       "hocsinh.thpholu@gmail.com",
     ];
@@ -146,6 +149,7 @@ describe("16 Demo Accounts Authentication & Password Verification", () => {
       "admin.sogd.laocai@gmail.com",
       "gd.baothang@gmail.com",
       "ubnd.baothang@gmail.com",
+      "hieutruong@gmail.com",
       "hieutruong.thpholu@gmail.com",
       "ketoan.thpholu@gmail.com",
       "pht.trungtam@gmail.com",
@@ -160,6 +164,8 @@ describe("16 Demo Accounts Authentication & Password Verification", () => {
       "to.khoi4@gmail.com",
       "to.khoi5@gmail.com",
       "to.dacthu@gmail.com",
+      "giaovien@gmail.com",
+      "hocsinh@gmail.com",
       "giaovien.thpholu@gmail.com",
       "hocsinh.thpholu@gmail.com",
     ];

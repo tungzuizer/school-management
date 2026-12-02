@@ -60,7 +60,7 @@ const accountsList: AccountInfo[] = [
   {
     role: "Hiệu trưởng Toàn trường",
     name: "ThS. Trần Thị Thanh Hà",
-    email: "hieutruong.thpholu@gmail.com",
+    email: "hieutruong@gmail.com",
     defaultPass: "123456",
     icon: Shield,
     color: "bg-indigo-100 border-indigo-300 text-indigo-900",
@@ -141,7 +141,7 @@ const accountsList: AccountInfo[] = [
   {
     role: "Giáo viên Tiểu học mẫu",
     name: "Cô Nguyễn Thu Hằng (GVCN 1A1)",
-    email: "giaovien.thpholu@gmail.com",
+    email: "giaovien@gmail.com",
     defaultPass: "123456",
     icon: BookOpen,
     color: "bg-emerald-100 border-emerald-300 text-emerald-900",
@@ -150,7 +150,7 @@ const accountsList: AccountInfo[] = [
   {
     role: "Học sinh Tiểu học mẫu",
     name: "Nguyễn Minh Khang (Lớp 1A1)",
-    email: "hocsinh.thpholu@gmail.com",
+    email: "hocsinh@gmail.com",
     defaultPass: "123456",
     icon: GraduationCap,
     color: "bg-blue-100 border-blue-300 text-blue-900",

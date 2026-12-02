@@ -503,7 +503,7 @@ function LoginFormContent() {
                   onChange={(e) => setEmail(e.target.value)}
                   required
                   autoComplete="email"
-                  placeholder="vudung@truong.edu.vn"
+                  placeholder="hieutruong@gmail.com"
                   className="w-full pl-11 pr-4 py-3 sm:py-3.5 rounded-xl text-sm font-medium text-slate-900 bg-slate-50/80 border border-slate-200 focus:bg-white focus:border-sky-600 focus:ring-4 focus:ring-sky-500/15 transition-all duration-200 outline-none shadow-inner shadow-slate-100/50"
                 />
               </div>

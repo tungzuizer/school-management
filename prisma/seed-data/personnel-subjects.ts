@@ -57,7 +57,7 @@ export async function seedPersonnelAndSubjects(
   const principalUser = await prisma.user.create({
     data: {
       name: `${principalStaff.name} (Hiệu trưởng Trường TH Phố Lu)`,
-      email: "hieutruong.thpholu@gmail.com",
+      email: "hieutruong@gmail.com",
       password: standardPassword,
       role: Role.ADMIN,
       isApproved: true,
@@ -189,13 +189,13 @@ export async function seedPersonnelAndSubjects(
 
     // Email
     let email = `cbgv.${stt}@thpholu.edu.vn`;
-    if (stt === 1) email = "hieutruong.thpholu@gmail.com";
+    if (stt === 1) email = "hieutruong@gmail.com";
     else if (stt === 2) email = "pht.sonha1@gmail.com";
     else if (stt === 3) email = "pht.sonhai@gmail.com";
     else if (stt === 4) email = "pht.trungtam@gmail.com";
     else if (stt === 5) email = "pht.tanthanh@gmail.com";
     else if (stt === 6) email = "pht.sonha2@gmail.com";
-    else if (stt === 10) email = "giaovien.thpholu@gmail.com"; // Primary test teacher
+    else if (stt === 10) email = "giaovien@gmail.com"; // Primary test teacher
     else if (stt === 68) email = "ketoan.thpholu@gmail.com";
 
     // Check if user already created for principal/accountant/vp

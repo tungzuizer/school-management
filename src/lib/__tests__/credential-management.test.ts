@@ -196,6 +196,7 @@ describe("16 Demo Accounts Password Exemption & MustChangePassword Policy", () =
       "admin.sogd.laocai@gmail.com",
       "gd.baothang@gmail.com",
       "ubnd.baothang@gmail.com",
+      "hieutruong@gmail.com",
       "hieutruong.thpholu@gmail.com",
       "ketoan.thpholu@gmail.com",
       "pht.trungtam@gmail.com",
@@ -206,6 +207,8 @@ describe("16 Demo Accounts Password Exemption & MustChangePassword Policy", () =
       "pht.antien@gmail.com",
       "to.khoi1@gmail.com",
       "to.dacthu@gmail.com",
+      "giaovien@gmail.com",
+      "hocsinh@gmail.com",
       "giaovien.thpholu@gmail.com",
       "hocsinh.thpholu@gmail.com",
     ];

@@ -254,14 +254,14 @@ export async function GET(req: Request) {
         departmentAdmin: "admin.sogd.laocai@gmail.com / 123456",
         wardAdmin: "ubnd.baothang@gmail.com / 123456",
         districtAdmin: "gd.baothang@gmail.com / 123456",
-        principal: "hieutruong.thpholu@gmail.com / 123456",
+        principal: "hieutruong@gmail.com / 123456",
         vicePrincipalSonHa1: "pht.sonha1@gmail.com / 123456",
         vicePrincipalSonHa2: "pht.sonha2@gmail.com / 123456",
         vicePrincipalSonHai: "pht.sonhai@gmail.com / 123456",
         vicePrincipalPhoLu3: "pht.pholu3@gmail.com / 123456",
         vicePrincipalAnTien: "pht.antien@gmail.com / 123456",
-        teacher: "giaovien.thpholu@gmail.com / 123456",
-        student: "hocsinh.thpholu@gmail.com / 123456",
+        teacher: "giaovien@gmail.com / 123456",
+        student: "hocsinh@gmail.com / 123456",
       },
     });
   } catch (error: unknown) {
