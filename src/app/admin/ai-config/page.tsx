@@ -20,7 +20,7 @@ export default function AIConfigPage() {
   const [apiBase, setApiBase] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [hasStoredKey, setHasStoredKey] = useState(false);
-  const [model, setModel] = useState("antigravity/gemini-2.5-flash-lite");
+  const [model, setModel] = useState("agy/gemini-3.1-flash-lite");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -250,14 +250,14 @@ export default function AIConfigPage() {
               type="text"
               value={model}
               onChange={(e) => setModel(e.target.value)}
-              placeholder="gpt-4o-mini"
+              placeholder="agy/gemini-3.1-flash-lite"
               className="w-full p-3 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500"
               required
             />
 
             {/* Quick model selectors */}
             <div className="flex items-center gap-1.5 shrink-0 overflow-x-auto">
-              {["gpt-4o-mini", "gemini-2.5-flash", "claude-3-5-sonnet", "deepseek-chat"].map((m) => (
+              {["agy/gemini-3.1-flash-lite", "gpt-4o-mini", "gemini-2.5-flash", "claude-3-5-sonnet", "deepseek-chat"].map((m) => (
                 <button
                   type="button"
                   key={m}
@@ -274,7 +274,7 @@ export default function AIConfigPage() {
             </div>
           </div>
           <p className="text-[11px] text-slate-500">
-            Mô hình AI OmniRoute sẽ sử dụng để sinh văn bản (ví dụ: <code className="bg-slate-100 px-1 py-0.5 rounded">gpt-4o-mini</code>, <code className="bg-slate-100 px-1 py-0.5 rounded">gemini-2.5-flash</code>, v.v.).
+            Mô hình AI OmniRoute sẽ sử dụng để sinh văn bản (mặc định: <code className="bg-slate-100 px-1 py-0.5 rounded">agy/gemini-3.1-flash-lite</code>, hoặc <code className="bg-slate-100 px-1 py-0.5 rounded">gpt-4o-mini</code>, <code className="bg-slate-100 px-1 py-0.5 rounded">gemini-2.5-flash</code>, v.v.).
           </p>
         </div>
 

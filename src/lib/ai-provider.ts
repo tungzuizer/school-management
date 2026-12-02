@@ -87,7 +87,7 @@ export async function getAISettings() {
         settingsMap["OMNIROUTE_MODEL"] ||
         process.env.OMNIROUTE_MODEL ||
         process.env.OPENAI_MODEL ||
-        "antigravity/gemini-2.5-flash-lite",
+        "agy/gemini-3.1-flash-lite",
     };
   } catch {
     const rawConfiguredBase = process.env.OMNIROUTE_API_BASE || process.env.OPENAI_API_BASE || "";
@@ -95,7 +95,7 @@ export async function getAISettings() {
       apiBase: normalizeBase(rawConfiguredBase),
       isLocalUrlOnCloud: Boolean(rawConfiguredBase && isCloudRuntime && isLocalhostUrl(rawConfiguredBase)),
       apiKey: process.env.OMNIROUTE_API_KEY || process.env.OPENAI_API_KEY || "CHANGEME",
-      model: process.env.OMNIROUTE_MODEL || process.env.OPENAI_MODEL || "antigravity/gemini-2.5-flash-lite",
+      model: process.env.OMNIROUTE_MODEL || process.env.OPENAI_MODEL || "agy/gemini-3.1-flash-lite",
     };
   }
 }

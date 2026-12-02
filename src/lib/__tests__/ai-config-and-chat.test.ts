@@ -23,6 +23,11 @@ const sessionState = vi.hoisted((): { user: MockSessionUser | null } => ({
 }));
 
 const mockUpsert = vi.fn().mockResolvedValue({});
+const mockSystemSettingFindMany = vi.fn().mockResolvedValue([
+  { key: "OMNIROUTE_API_BASE", value: "https://omni.example.com/v1" },
+  { key: "OMNIROUTE_API_KEY", value: "sk-1234567890abcdef" },
+  { key: "OMNIROUTE_MODEL", value: "gemini-2.5-flash" },
+]);
 const mockStudentFindMany = vi.fn().mockResolvedValue([]);
 const mockStudentCount = vi.fn().mockResolvedValue(42);
 const mockClassCount = vi.fn().mockResolvedValue(5);
@@ -62,11 +67,7 @@ vi.mock("@/lib/tenant", () => ({
 vi.mock("@/lib/prisma", () => ({
   default: {
     systemSetting: {
-      findMany: vi.fn().mockResolvedValue([
-        { key: "OMNIROUTE_API_BASE", value: "https://omni.example.com/v1" },
-        { key: "OMNIROUTE_API_KEY", value: "sk-1234567890abcdef" },
-        { key: "OMNIROUTE_MODEL", value: "gemini-2.5-flash" },
-      ]),
+      findMany: (...args: unknown[]) => mockSystemSettingFindMany(...args),
       upsert: (...args: unknown[]) => mockUpsert(...args),
     },
     $transaction: vi.fn().mockImplementation(async (ops: Promise<unknown>[]) => Promise.all(ops)),
@@ -110,7 +111,7 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-import { maskApiKey } from "@/lib/ai-provider";
+import { getAISettings, maskApiKey } from "@/lib/ai-provider";
 import {
   getAISettingsConfig,
   saveAISettingsConfig,
@@ -203,5 +204,11 @@ describe("OmniRoute AI Config & General Chat Security/Feasibility", () => {
         }),
       })
     );
+  });
+
+  it("defaults model to agy/gemini-3.1-flash-lite when no OMNIROUTE_MODEL is configured", async () => {
+    mockSystemSettingFindMany.mockResolvedValueOnce([]);
+    const settings = await getAISettings();
+    expect(settings.model).toBe("agy/gemini-3.1-flash-lite");
   });
 });
