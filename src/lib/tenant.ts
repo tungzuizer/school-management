@@ -8,6 +8,7 @@
 
 import { getServerSession } from "next-auth";
 import { authOptions } from "./auth";
+import { isLegacyOrDemoId, syncTenantIdentityFromDb } from "./tenant-resolver";
 
 export interface TenantContext {
   userId: string;
@@ -35,6 +36,39 @@ export async function getTenantContext(): Promise<TenantContext> {
 
   if (!session || !session.user || !session.user.id) {
     throw new Error("Phien dang nhap khong hop le. Vui long dang nhap lai.");
+  }
+
+  const hasStaleOrDemoIds =
+    session.user.id.startsWith("demo-") ||
+    isLegacyOrDemoId(session.user.schoolId) ||
+    isLegacyOrDemoId(session.user.campusId) ||
+    isLegacyOrDemoId(session.user.departmentId) ||
+    isLegacyOrDemoId(session.user.districtWardId);
+
+  if (hasStaleOrDemoIds) {
+    const synced = await syncTenantIdentityFromDb({
+      id: session.user.id,
+      email: session.user.email,
+      name: session.user.name,
+      role: session.user.role,
+      isApproved: session.user.isApproved,
+      departmentId: session.user.departmentId,
+      districtWardId: session.user.districtWardId,
+      schoolId: session.user.schoolId,
+      campusId: session.user.campusId,
+    });
+
+    return {
+      userId: synced.id || session.user.id,
+      userName: synced.name || session.user.name || "Unknown",
+      userRole: synced.role || session.user.role || "STUDENT",
+      userEmail: synced.email || session.user.email || "",
+      isApproved: synced.isApproved ?? session.user.isApproved ?? true,
+      departmentId: synced.departmentId,
+      districtWardId: synced.districtWardId,
+      schoolId: synced.schoolId,
+      campusId: synced.campusId,
+    };
   }
 
   return {

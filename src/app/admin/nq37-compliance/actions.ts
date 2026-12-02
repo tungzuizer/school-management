@@ -10,6 +10,7 @@
 
 import prisma from "@/lib/prisma";
 import { getTenantContext } from "@/lib/tenant";
+import { resolveValidSchoolId } from "@/lib/tenant-resolver";
 import {
   auditSchoolNQ37,
   type ComplianceScorecard,
@@ -45,16 +46,12 @@ export async function getNQ37ComplianceReportAction(
 ): Promise<NQ37ComplianceDataResponse> {
   const ctx = await getTenantContext();
 
-  let targetSchoolId = schoolIdOverride || ctx.schoolId;
+  const targetSchoolId = await resolveValidSchoolId(schoolIdOverride || ctx.schoolId, {
+    fallbackToFirst: true,
+  });
 
   if (!targetSchoolId) {
-    const defaultSchool = await prisma.school.findFirst({
-      orderBy: { createdAt: "asc" },
-    });
-    if (!defaultSchool) {
-      throw new Error("Không tìm thấy cơ sở giáo dục nào trong hệ thống.");
-    }
-    targetSchoolId = defaultSchool.id;
+    throw new Error("Không tìm thấy cơ sở giáo dục nào trong hệ thống.");
   }
 
   const school = await prisma.school.findUnique({

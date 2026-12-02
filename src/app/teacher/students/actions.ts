@@ -14,6 +14,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { generateStudentEmail } from "@/lib/student-email";
 import { resolveUniqueStudentCodeAndEmail, previewNextStudentCodeAndEmail, DEFAULT_INITIAL_PASSWORD } from "@/lib/account-automation";
+import { resolveValidSchoolId } from "@/lib/tenant-resolver";
 
 export interface TeacherStudentData {
   id: string;
@@ -191,13 +192,22 @@ export async function createSingleStudent(data: {
     if (!name) return { success: false, error: "Tên học sinh là bắt buộc." };
 
     let gradeLevel: number | undefined;
+    let classSchoolId: string | undefined;
+    let validClassId: string | undefined;
     if (data.classId) {
       const cls = await prisma.classRoom.findUnique({
         where: { id: data.classId },
-        select: { gradeLevel: true },
+        select: { id: true, gradeLevel: true, schoolId: true },
       });
-      if (cls?.gradeLevel) gradeLevel = cls.gradeLevel;
+      if (!cls) return { success: false, error: "Lớp học không tồn tại trong hệ thống." };
+      validClassId = cls.id;
+      if (cls.gradeLevel) gradeLevel = cls.gradeLevel;
+      if (cls.schoolId) classSchoolId = cls.schoolId;
     }
+
+    const resolvedSchoolId = await resolveValidSchoolId(classSchoolId || teacherUser.schoolId, {
+      fallbackToFirst: true,
+    });
 
     const existingUsers = await prisma.user.findMany({ select: { email: true } });
     const existingEmails = new Set(existingUsers.map((u) => u.email.toLowerCase()));
@@ -228,11 +238,11 @@ export async function createSingleStudent(data: {
         role: "STUDENT",
         isApproved: true,
         mustChangePassword: true,
-        schoolId: teacherUser.schoolId || undefined,
+        schoolId: resolvedSchoolId || undefined,
         student: {
           create: {
             studentCode: resolvedCode,
-            classId: data.classId,
+            classId: validClassId,
             dob: data.dob ? new Date(data.dob) : null,
             gender: data.gender || null,
             phone: data.phone || null,
@@ -259,9 +269,14 @@ export async function importBulkStudents(classId: string, rows: BulkStudentRow[]
     let gradeLevel: number | undefined;
     const cls = await prisma.classRoom.findUnique({
       where: { id: classId },
-      select: { gradeLevel: true },
+      select: { id: true, gradeLevel: true, schoolId: true },
     });
-    if (cls?.gradeLevel) gradeLevel = cls.gradeLevel;
+    if (!cls) return { success: false, error: "Lớp học không tồn tại trong hệ thống.", count: 0 };
+    if (cls.gradeLevel) gradeLevel = cls.gradeLevel;
+
+    const resolvedSchoolId = await resolveValidSchoolId(cls.schoolId || teacherUser.schoolId, {
+      fallbackToFirst: true,
+    });
 
     const existingUsers = await prisma.user.findMany({ select: { email: true } });
     const existingEmails = new Set(existingUsers.map((u) => u.email.toLowerCase()));
@@ -308,7 +323,7 @@ export async function importBulkStudents(classId: string, rows: BulkStudentRow[]
             role: "STUDENT",
             isApproved: true,
             mustChangePassword: true,
-            schoolId: teacherUser.schoolId || undefined,
+            schoolId: resolvedSchoolId || undefined,
             student: {
               create: {
                 studentCode: resolvedCode,

@@ -2,6 +2,7 @@
 
 import prisma from "@/lib/prisma";
 import { getTenantContext } from "@/lib/tenant";
+import { resolveValidSchoolId } from "@/lib/tenant-resolver";
 
 /**
  * FACT-FORCING GATE CONTEXT:
@@ -33,7 +34,10 @@ export async function getFinancialExpenditureData(year: number = 2026, campusId?
     const ctx = await getTenantContext().catch(() => null);
     const whereClause: any = {};
     if (ctx?.schoolId && ctx.userRole !== "SUPER_ADMIN" && ctx.userRole !== "DEPARTMENT_ADMIN" && ctx.userRole !== "DISTRICT_ADMIN") {
-      whereClause.schoolId = ctx.schoolId;
+      const validSchoolId = await resolveValidSchoolId(ctx.schoolId, { fallbackToFirst: true });
+      if (validSchoolId) {
+        whereClause.schoolId = validSchoolId;
+      }
     }
 
     // Query actual campuses and schools from live database

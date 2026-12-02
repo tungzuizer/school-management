@@ -13,6 +13,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { Role } from "@prisma/client";
 import { getTenantContext } from "@/lib/tenant";
+import { resolveValidSchoolId, resolveValidCampusId } from "@/lib/tenant-resolver";
 import { cache, withCache, CACHE_TAGS } from "@/lib/cache";
 
 // Check if user is authorized admin (SuperAdmin, School Admin, Vice Principal, Dept Admin)
@@ -45,15 +46,15 @@ export async function getAdminJournalMetadata(campusId?: string, schoolId?: stri
   let targetCampusId: string | undefined;
 
   if (schoolId && schoolId !== "ALL" && schoolId !== "") {
-    targetSchoolId = schoolId;
+    targetSchoolId = await resolveValidSchoolId(schoolId);
   } else if (ctx?.schoolId && ctx?.userRole !== "SUPER_ADMIN" && ctx?.userRole !== "ADMIN") {
-    targetSchoolId = ctx.schoolId;
+    targetSchoolId = await resolveValidSchoolId(ctx.schoolId, { fallbackToFirst: true });
   }
 
-  if (ctx?.campusId) {
-    targetCampusId = ctx.campusId;
+  if (ctx?.userRole === "VICE_PRINCIPAL" && ctx.campusId) {
+    targetCampusId = await resolveValidCampusId(ctx.campusId, { schoolId: targetSchoolId });
   } else if (campusId && campusId !== "ALL" && campusId !== "") {
-    targetCampusId = campusId;
+    targetCampusId = await resolveValidCampusId(campusId, { schoolId: targetSchoolId });
   }
 
   const cacheKey = `journal:metadata:${targetSchoolId || "all"}:${targetCampusId || "all"}`;

@@ -15,6 +15,12 @@ import { Role, AuditAction } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { recordAuditLog } from "@/lib/audit-logger";
 import { revalidatePath } from "next/cache";
+import {
+  resolveValidCampusId,
+  resolveValidDepartmentId,
+  resolveValidDistrictWardId,
+  resolveValidSchoolId,
+} from "@/lib/tenant-resolver";
 
 export interface ManagedUserItem {
   id: string;
@@ -141,18 +147,23 @@ export async function getUsersManagerData(filters?: {
 
     // Auto-scope for school principal if not superadmin and no specific school filter
     if (!isSuperAdmin && isPrincipal && currentUser?.schoolId) {
-      where.schoolId = currentUser.schoolId;
+      const validPrincipalSchoolId = await resolveValidSchoolId(currentUser.schoolId);
+      if (validPrincipalSchoolId) where.schoolId = validPrincipalSchoolId;
     } else if (filters?.schoolId && filters.schoolId !== "ALL") {
-      where.schoolId = filters.schoolId;
+      const validFilterSchoolId = await resolveValidSchoolId(filters.schoolId);
+      if (validFilterSchoolId) where.schoolId = validFilterSchoolId;
     }
 
     if (filters?.campusId && filters.campusId !== "ALL" && filters.campusId !== "") {
-      where.OR = [
-        { campusId: filters.campusId },
-        { student: { classRoom: { campusId: filters.campusId } } },
-        { teacher: { homeroomClasses: { some: { campusId: filters.campusId } } } },
-        { teacher: { teachingAssignments: { some: { classRoom: { campusId: filters.campusId } } } } },
-      ];
+      const validCampusId = await resolveValidCampusId(filters.campusId);
+      if (validCampusId) {
+        where.OR = [
+          { campusId: validCampusId },
+          { student: { classRoom: { campusId: validCampusId } } },
+          { teacher: { homeroomClasses: { some: { campusId: validCampusId } } } },
+          { teacher: { teachingAssignments: { some: { classRoom: { campusId: validCampusId } } } } },
+        ];
+      }
     }
 
     if (filters?.districtWardId && filters.districtWardId !== "ALL") {
@@ -456,9 +467,63 @@ export async function createUserAccount(data: {
     const rawPass = data.password?.trim() || "123456";
     const hashedPassword = await bcrypt.hash(rawPass, 10);
 
-    let resolvedDeptId = data.departmentId;
-    if (!resolvedDeptId) {
-      const defaultDept = await prisma.educationDepartment.findFirst();
+    let resolvedCampusId: string | undefined;
+    let resolvedSchoolId: string | undefined;
+    let resolvedWardId: string | undefined;
+    let resolvedDeptId: string | undefined;
+
+    if (data.campusId && data.campusId.trim()) {
+      const campus = await prisma.campus.findUnique({
+        where: { id: data.campusId.trim() },
+        select: {
+          id: true,
+          schoolId: true,
+          school: { select: { departmentId: true, districtWardId: true } },
+        },
+      });
+      if (!campus) {
+        return { success: false, error: "Phân hiệu được chọn không tồn tại trong hệ thống" };
+      }
+      resolvedCampusId = campus.id;
+      resolvedSchoolId = campus.schoolId;
+      resolvedDeptId = campus.school?.departmentId || undefined;
+      resolvedWardId = campus.school?.districtWardId || undefined;
+    }
+
+    if (data.schoolId && data.schoolId.trim()) {
+      const school = await prisma.school.findUnique({
+        where: { id: data.schoolId.trim() },
+        select: { id: true, departmentId: true, districtWardId: true },
+      });
+      if (!school) {
+        const fallbackSchoolId = await resolveValidSchoolId(data.schoolId.trim());
+        if (!fallbackSchoolId) {
+          return { success: false, error: "Trường học được chọn không tồn tại trong hệ thống" };
+        }
+        resolvedSchoolId = fallbackSchoolId;
+      } else {
+        resolvedSchoolId = school.id;
+        if (!resolvedDeptId && school.departmentId) resolvedDeptId = school.departmentId;
+        if (!resolvedWardId && school.districtWardId) resolvedWardId = school.districtWardId;
+      }
+    }
+
+    if (data.districtWardId && data.districtWardId.trim()) {
+      const validWardId = await resolveValidDistrictWardId(data.districtWardId.trim());
+      if (!validWardId) {
+        return { success: false, error: "Đơn vị Phòng/UBND được chọn không tồn tại trong hệ thống" };
+      }
+      resolvedWardId = validWardId;
+    }
+
+    if (data.departmentId && data.departmentId.trim()) {
+      const validDeptId = await resolveValidDepartmentId(data.departmentId.trim());
+      if (!validDeptId) {
+        return { success: false, error: "Sở GD&ĐT được chọn không tồn tại trong hệ thống" };
+      }
+      resolvedDeptId = validDeptId;
+    } else if (!resolvedDeptId) {
+      const defaultDept = await prisma.educationDepartment.findFirst({ select: { id: true } });
       resolvedDeptId = defaultDept?.id;
     }
 
@@ -469,9 +534,9 @@ export async function createUserAccount(data: {
         password: hashedPassword,
         role: data.role,
         isApproved: true,
-        schoolId: data.schoolId || null,
-        campusId: data.campusId || null,
-        districtWardId: data.districtWardId || null,
+        schoolId: resolvedSchoolId || null,
+        campusId: resolvedCampusId || null,
+        districtWardId: resolvedWardId || null,
         departmentId: resolvedDeptId || null,
       },
     });

@@ -10,6 +10,7 @@
 
 import prisma from "@/lib/prisma";
 import { getTenantContext } from "@/lib/tenant";
+import { resolveValidSchoolId } from "@/lib/tenant-resolver";
 import { revalidatePath } from "next/cache";
 import {
   type SupportStaffRole,
@@ -50,16 +51,10 @@ export interface SupportStaffPageData {
  */
 export async function getSupportStaffAction(): Promise<SupportStaffPageData> {
   const ctx = await getTenantContext();
-  let schoolId = ctx.schoolId;
+  const schoolId = await resolveValidSchoolId(ctx.schoolId, { fallbackToFirst: true });
 
   if (!schoolId) {
-    const defaultSchool = await prisma.school.findFirst({
-      orderBy: { createdAt: "asc" },
-    });
-    if (!defaultSchool) {
-      throw new Error("Không tìm thấy cơ sở giáo dục nào.");
-    }
-    schoolId = defaultSchool.id;
+    throw new Error("Không tìm thấy cơ sở giáo dục nào.");
   }
 
   const school = await prisma.school.findUnique({

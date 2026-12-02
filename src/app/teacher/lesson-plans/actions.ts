@@ -11,6 +11,7 @@
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { resolveValidSchoolId } from "@/lib/tenant-resolver";
 import { LessonPlanStatus } from "@prisma/client";
 
 // Helper to get current teacher id from user session
@@ -36,11 +37,12 @@ export async function getLessonPlanMetadata() {
     const teacherId = await getTeacherId(session.user.id);
     if (!teacherId) return { classes: [], subjects: [], teacherId: null, activePeriods: [] };
 
+    const validSchoolId = await resolveValidSchoolId(session.user.schoolId);
     const [classes, subjects, periods] = await Promise.all([
       prisma.classRoom.findMany({ orderBy: { name: "asc" } }),
       prisma.subject.findMany({ orderBy: { name: "asc" } }),
-      session.user.schoolId
-        ? prisma.lessonPlanPeriod.findMany({ where: { schoolId: session.user.schoolId, isActive: true }, orderBy: { deadline: "asc" } })
+      validSchoolId
+        ? prisma.lessonPlanPeriod.findMany({ where: { schoolId: validSchoolId, isActive: true }, orderBy: { deadline: "asc" } })
         : [],
     ]);
 

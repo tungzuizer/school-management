@@ -10,6 +10,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import prisma from "@/lib/prisma";
+import { resolveValidSchoolId, resolveValidCampusId } from "@/lib/tenant-resolver";
 import TT15EvaluationClient from "./TT15EvaluationClient";
 
 export const metadata = {
@@ -28,9 +29,7 @@ export default async function TT15EvaluationPage(props: { searchParams?: Promise
     redirect("/admin/dashboard");
   }
 
-  // Fetch contextual user scope Data
-  const schoolId = session.user.schoolId;
-  const campusId = session.user.campusId;
+  // Fetch contextual user scope Data (verified against DB)
   const isSuperAdmin =
     session.user.email === "superadmin@gmail.com" ||
     session.user.email === "superadmin.vietnam@gmail.com" ||
@@ -39,11 +38,17 @@ export default async function TT15EvaluationPage(props: { searchParams?: Promise
     session.user.email === "superadmin@school.com" ||
     session.user.role === "SUPER_ADMIN";
 
+  const schoolId = await resolveValidSchoolId(session.user.schoolId);
+  const campusId =
+    role === "VICE_PRINCIPAL" && session.user.campusId
+      ? await resolveValidCampusId(session.user.campusId, { schoolId })
+      : undefined;
+
   // Let's list the campuses & school points the user can manage
   const filter: any = {};
   if (!isSuperAdmin) {
     if (schoolId) filter.schoolId = schoolId;
-    if (campusId) filter.id = campusId; // Restrict VP and HT to their branch if set
+    if (campusId) filter.id = campusId; // Restrict VP to their branch if set
   }
 
   const campuses = await prisma.campus.findMany({

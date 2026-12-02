@@ -14,6 +14,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { generateStudentEmail } from "@/lib/student-email";
 import { resolveUniqueStudentCodeAndEmail, previewNextStudentCodeAndEmail, DEFAULT_INITIAL_PASSWORD } from "@/lib/account-automation";
+import { resolveValidSchoolId } from "@/lib/tenant-resolver";
 import bcrypt from "bcryptjs";
 
 async function isApprovedUser(userId: string): Promise<boolean> {
@@ -129,14 +130,19 @@ export async function addStudentToHomeroomClass(data: {
 
   let gradeLevel: number | undefined;
   let schoolId: string | undefined;
+  let validClassId: string | undefined;
   if (data.classId) {
     const cls = await prisma.classRoom.findUnique({
       where: { id: data.classId },
-      select: { gradeLevel: true, schoolId: true },
+      select: { id: true, gradeLevel: true, schoolId: true },
     });
-    if (cls?.gradeLevel) gradeLevel = cls.gradeLevel;
-    if (cls?.schoolId) schoolId = cls.schoolId;
+    if (cls) {
+      validClassId = cls.id;
+      if (cls.gradeLevel) gradeLevel = cls.gradeLevel;
+      if (cls.schoolId) schoolId = cls.schoolId;
+    }
   }
+  const resolvedSchoolId = await resolveValidSchoolId(schoolId, { fallbackToFirst: true });
 
   const existingUsers = await prisma.user.findMany({ select: { email: true } });
   const existingEmails = new Set(existingUsers.map((u) => u.email.toLowerCase()));
@@ -169,11 +175,11 @@ export async function addStudentToHomeroomClass(data: {
       role: "STUDENT",
       isApproved: true,
       mustChangePassword: true,
-      schoolId: schoolId || undefined,
+      schoolId: resolvedSchoolId || undefined,
       student: {
         create: {
           studentCode: resolvedCode,
-          classId: data.classId,
+          classId: validClassId,
           dob: data.dob ? new Date(data.dob) : null,
           gender: data.gender || null,
           phone: data.phone || null,

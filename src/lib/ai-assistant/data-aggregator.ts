@@ -14,6 +14,7 @@ import {
   assertCampusAccess,
   assertNotSuperAdminOnAcademicDetail,
 } from "@/lib/tenant";
+import { resolveValidSchoolId } from "@/lib/tenant-resolver";
 import {
   AggregatedSchoolSnapshot,
   SchoolPointSummary,
@@ -51,12 +52,9 @@ export async function fetchAggregatedSchoolData(
   const schoolFilter = buildSchoolFilter(ctx);
   const campusFilter = buildCampusFilter(ctx);
 
-  // Determine effective schoolId
-  let effectiveSchoolId = ctx.schoolId;
-  if (!effectiveSchoolId) {
-    const firstSchool = await prisma.school.findFirst({ select: { id: true, name: true } });
-    effectiveSchoolId = firstSchool?.id || "default-school";
-  }
+  // Determine effective schoolId (verified against DB)
+  let effectiveSchoolId =
+    (await resolveValidSchoolId(ctx.schoolId, { fallbackToFirst: true })) || "default-school";
 
   const schoolInfo = await prisma.school.findUnique({
     where: { id: effectiveSchoolId },

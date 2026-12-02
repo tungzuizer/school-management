@@ -2,13 +2,15 @@
 
 import prisma from "@/lib/prisma";
 import { getTenantContext } from "@/lib/tenant";
+import { resolveValidSchoolId } from "@/lib/tenant-resolver";
 import { recordAuditLog } from "@/lib/audit-logger";
 
 export async function getDataLocks() {
   const ctx = await getTenantContext();
+  const validSchoolId = await resolveValidSchoolId(ctx.schoolId, { fallbackToFirst: true });
   const where: any = {};
-  if (ctx.schoolId) {
-    where.schoolId = ctx.schoolId;
+  if (validSchoolId) {
+    where.schoolId = validSchoolId;
   }
   return prisma.dataLock.findMany({
     where,
@@ -23,7 +25,7 @@ export async function toggleDataLock(
   reason?: string
 ) {
   const ctx = await getTenantContext();
-  const schoolId = ctx.schoolId;
+  const schoolId = await resolveValidSchoolId(ctx.schoolId, { fallbackToFirst: true });
   if (!schoolId) return { success: false, error: "Không xác định được trường học." };
 
   try {

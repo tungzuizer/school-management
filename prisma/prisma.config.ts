@@ -5,10 +5,10 @@ import { defineConfig } from "prisma/config";
 // Load .env from project root
 config({ path: path.join(__dirname, "..", ".env") });
 
-const databaseUrl = process.env.DATABASE_URL;
+const databaseUrl = process.env.DIRECT_URL || process.env.DATABASE_URL;
 
 if (!databaseUrl) {
-  throw new Error("DATABASE_URL environment variable is not set");
+  throw new Error("DIRECT_URL or DATABASE_URL environment variable is not set");
 }
 
 export default defineConfig({

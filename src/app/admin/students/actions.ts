@@ -18,6 +18,7 @@ import {
   DEFAULT_INITIAL_PASSWORD,
 } from "@/lib/account-automation";
 import { withCache, cache, CACHE_TAGS } from "@/lib/cache";
+import { resolveValidSchoolId, resolveValidCampusId } from "@/lib/tenant-resolver";
 
 export interface StudentCredentialItem {
   id: string; // studentId
@@ -108,9 +109,9 @@ export async function getStudents(
     let targetSchoolId: string | undefined;
     let targetCampusId: string | undefined;
 
-    // School Scoping
+    // School Scoping (always verify against DB so stale/demo IDs never hide students)
     if (schoolId && schoolId !== "ALL" && schoolId !== "") {
-      targetSchoolId = schoolId;
+      targetSchoolId = await resolveValidSchoolId(schoolId);
     } else if (
       ctx?.schoolId &&
       ctx?.userRole !== "SUPER_ADMIN" &&
@@ -118,14 +119,14 @@ export async function getStudents(
       ctx?.userRole !== "DEPARTMENT_ADMIN" &&
       ctx?.userRole !== "DISTRICT_ADMIN"
     ) {
-      targetSchoolId = ctx.schoolId;
+      targetSchoolId = await resolveValidSchoolId(ctx.schoolId, { fallbackToFirst: true });
     }
 
-    // Campus Scoping (RBAC VP auto-scope or admin filter)
-    if (ctx?.campusId) {
-      targetCampusId = ctx.campusId;
+    // Campus Scoping (only auto-scope VICE_PRINCIPAL; verify campusId against DB)
+    if (ctx?.userRole === "VICE_PRINCIPAL" && ctx.campusId) {
+      targetCampusId = await resolveValidCampusId(ctx.campusId, { schoolId: targetSchoolId });
     } else if (campusId && campusId !== "ALL" && campusId !== "") {
-      targetCampusId = campusId;
+      targetCampusId = await resolveValidCampusId(campusId, { schoolId: targetSchoolId });
     }
 
     const andConditions: any[] = [];
@@ -222,13 +223,14 @@ export async function getStudents(
 }
 
 export async function getCampusesForSelect(schoolId?: string) {
-  const cacheKey = `campuses_select_${schoolId || "all"}`;
+  const validSchoolId = schoolId && schoolId !== "ALL" ? await resolveValidSchoolId(schoolId) : undefined;
+  const cacheKey = `campuses_select_${validSchoolId || "all"}`;
   return withCache(
     cacheKey,
     120,
     async () => {
       try {
-        const where = schoolId ? { schoolId } : {};
+        const where = validSchoolId ? { schoolId: validSchoolId } : {};
         return await prisma.campus.findMany({
           where,
           select: { id: true, name: true, schoolId: true },
@@ -244,34 +246,44 @@ export async function getCampusesForSelect(schoolId?: string) {
 }
 
 export async function getClassesForSelect(campusId?: string, gradeLevel?: number, schoolId?: string) {
-  const cacheKey = `classes_select_${campusId || "all"}_${gradeLevel || "all"}_${schoolId || "all"}`;
+  const ctx = await getTenantContext().catch(() => null);
+  let resolvedSchoolId: string | undefined;
+  if (schoolId && schoolId !== "ALL" && schoolId !== "") {
+    resolvedSchoolId = await resolveValidSchoolId(schoolId);
+  } else if (
+    ctx?.schoolId &&
+    ctx?.userRole !== "SUPER_ADMIN" &&
+    ctx?.userRole !== "DEPARTMENT_ADMIN" &&
+    ctx?.userRole !== "DISTRICT_ADMIN"
+  ) {
+    resolvedSchoolId = await resolveValidSchoolId(ctx.schoolId, { fallbackToFirst: true });
+  }
+
+  let resolvedCampusId: string | undefined;
+  if (ctx?.userRole === "VICE_PRINCIPAL" && ctx.campusId) {
+    resolvedCampusId = await resolveValidCampusId(ctx.campusId, { schoolId: resolvedSchoolId });
+  } else if (campusId && campusId !== "ALL" && campusId !== "") {
+    resolvedCampusId = await resolveValidCampusId(campusId, { schoolId: resolvedSchoolId });
+  }
+
+  const cacheKey = `classes_select_${resolvedCampusId || "all"}_${gradeLevel || "all"}_${resolvedSchoolId || "all"}`;
   return withCache(
     cacheKey,
     60,
     async () => {
       try {
-        const ctx = await getTenantContext().catch(() => null);
         const where: any = {};
 
-        if (ctx?.campusId) {
-          where.campusId = ctx.campusId;
-        } else if (campusId && campusId !== "ALL" && campusId !== "") {
-          where.campusId = campusId;
+        if (resolvedCampusId) {
+          where.campusId = resolvedCampusId;
         }
 
         if (gradeLevel) {
           where.gradeLevel = Number(gradeLevel);
         }
 
-        if (schoolId && schoolId !== "ALL" && schoolId !== "") {
-          where.schoolId = schoolId;
-        } else if (
-          ctx?.schoolId &&
-          ctx?.userRole !== "SUPER_ADMIN" &&
-          ctx?.userRole !== "DEPARTMENT_ADMIN" &&
-          ctx?.userRole !== "DISTRICT_ADMIN"
-        ) {
-          where.schoolId = ctx.schoolId;
+        if (resolvedSchoolId) {
+          where.schoolId = resolvedSchoolId;
         }
 
         return await prisma.classRoom.findMany({
@@ -297,21 +309,24 @@ export async function getClassesForSelect(campusId?: string, gradeLevel?: number
 }
 
 export async function getSchoolsForSelect() {
+  const ctx = await getTenantContext().catch(() => null);
+  const isScoped =
+    Boolean(ctx?.schoolId) &&
+    ctx?.userRole !== "SUPER_ADMIN" &&
+    ctx?.userRole !== "ADMIN" &&
+    ctx?.userRole !== "DEPARTMENT_ADMIN" &&
+    ctx?.userRole !== "DISTRICT_ADMIN";
+  const validSchoolId = isScoped ? await resolveValidSchoolId(ctx?.schoolId) : undefined;
+  const cacheKey = `schools_select_${validSchoolId || "all"}`;
+
   return withCache(
-    "schools_select_all",
+    cacheKey,
     180,
     async () => {
       try {
-        const ctx = await getTenantContext().catch(() => null);
-        if (
-          ctx?.schoolId &&
-          ctx?.userRole !== "SUPER_ADMIN" &&
-          ctx?.userRole !== "ADMIN" &&
-          ctx?.userRole !== "DEPARTMENT_ADMIN" &&
-          ctx?.userRole !== "DISTRICT_ADMIN"
-        ) {
+        if (validSchoolId) {
           return prisma.school.findMany({
-            where: { id: ctx.schoolId },
+            where: { id: validSchoolId },
             select: { id: true, name: true },
             orderBy: { name: "asc" },
           });
@@ -377,15 +392,18 @@ export async function createStudent(data: {
 
     let classGradeLevel: number | undefined;
     let classSchoolId: string | undefined;
+    let validClassId: string | undefined;
     if (data.classId) {
       const cls = await prisma.classRoom.findUnique({
         where: { id: data.classId },
-        select: { gradeLevel: true, schoolId: true },
+        select: { id: true, gradeLevel: true, schoolId: true },
       });
-      if (cls) {
-        classGradeLevel = cls.gradeLevel;
-        classSchoolId = cls.schoolId;
+      if (!cls) {
+        return { success: false, error: "Lớp học được chọn không tồn tại trong hệ thống" };
       }
+      validClassId = cls.id;
+      classGradeLevel = cls.gradeLevel;
+      classSchoolId = cls.schoolId;
     }
 
     const existingUsers = await prisma.user.findMany({ select: { email: true } });
@@ -414,19 +432,17 @@ export async function createStudent(data: {
 
     const hashedPassword = await bcrypt.hash(rawPassword, 10);
 
-    let userSchoolId: string | undefined = classSchoolId;
-    if (!userSchoolId) {
-      try {
-        const ctx = await getTenantContext();
-        if (ctx.schoolId) userSchoolId = ctx.schoolId;
-      } catch {
-        /* skip */
-      }
+    let ctxSchoolId: string | undefined;
+    try {
+      const ctx = await getTenantContext();
+      if (ctx.schoolId) ctxSchoolId = ctx.schoolId;
+    } catch {
+      /* skip */
     }
-    if (!userSchoolId) {
-      const firstSchool = await prisma.school.findFirst({ select: { id: true } });
-      if (firstSchool) userSchoolId = firstSchool.id;
-    }
+
+    const userSchoolId = await resolveValidSchoolId(classSchoolId || ctxSchoolId, {
+      fallbackToFirst: true,
+    });
 
     await prisma.user.create({
       data: {
@@ -440,7 +456,7 @@ export async function createStudent(data: {
         student: {
           create: {
             studentCode: resolvedCode,
-            classId: data.classId || undefined,
+            classId: validClassId || undefined,
             dob: data.dob ? new Date(data.dob) : undefined,
             gender: (data.gender as any) || undefined,
             phone: data.phone || undefined,
@@ -465,7 +481,7 @@ export async function createStudent(data: {
         userId: ctx.userId,
         userName: ctx.userName,
         userRole: ctx.userRole,
-        schoolId: ctx.schoolId,
+        schoolId: userSchoolId,
         action: "CREATE",
         entityName: "Student",
         description: `Tạo học sinh: ${data.name} (${resolvedEmail} - Mã: ${resolvedCode})`,
@@ -616,13 +632,16 @@ export async function createBulkStudents(studentsData: BulkStudentInput[]) {
       existingStudents.map((s) => (s.studentCode ? s.studentCode.toLowerCase() : ""))
     );
 
-    let userSchoolId: string | undefined;
+    let rawCtxSchoolId: string | undefined;
     try {
       const ctx = await getTenantContext();
-      if (ctx.schoolId) userSchoolId = ctx.schoolId;
+      if (ctx.schoolId) rawCtxSchoolId = ctx.schoolId;
     } catch {
       /* skip */
     }
+    const verifiedCtxSchoolId = await resolveValidSchoolId(rawCtxSchoolId, {
+      fallbackToFirst: true,
+    });
 
     const classInfoMap = new Map<string, { schoolId?: string; gradeLevel?: number }>();
     const allClasses = await prisma.classRoom.findMany({ select: { id: true, schoolId: true, gradeLevel: true } });
@@ -642,7 +661,8 @@ export async function createBulkStudents(studentsData: BulkStudentInput[]) {
         continue;
       }
 
-      const clsInfo = s.classId ? classInfoMap.get(s.classId) : undefined;
+      const validClassId = s.classId && classInfoMap.has(s.classId) ? s.classId : undefined;
+      const clsInfo = validClassId ? classInfoMap.get(validClassId) : undefined;
       const { studentCode: resolvedCode, email: resolvedEmail } = resolveUniqueStudentCodeAndEmail(
         existingCodes,
         existingEmails,
@@ -656,7 +676,7 @@ export async function createBulkStudents(studentsData: BulkStudentInput[]) {
       );
 
       try {
-        const rowSchoolId = userSchoolId || clsInfo?.schoolId;
+        const rowSchoolId = clsInfo?.schoolId || verifiedCtxSchoolId;
 
         await prisma.user.create({
           data: {
@@ -670,7 +690,7 @@ export async function createBulkStudents(studentsData: BulkStudentInput[]) {
             student: {
               create: {
                 studentCode: resolvedCode,
-                classId: s.classId || undefined,
+                classId: validClassId || undefined,
                 dob: s.dob ? new Date(s.dob) : undefined,
                 gender: (s.gender as any) || undefined,
                 phone: s.phone || undefined,
@@ -726,9 +746,11 @@ export async function getStudentCredentialsOverview(filters?: {
 
     const andConditions: any[] = [];
 
-    let targetSchoolId = filters?.schoolId && filters.schoolId !== "ALL" ? filters.schoolId : undefined;
-    if (!targetSchoolId && ctx.schoolId && ctx.userRole !== "SUPER_ADMIN" && ctx.userRole !== "DEPARTMENT_ADMIN") {
-      targetSchoolId = ctx.schoolId;
+    let targetSchoolId: string | undefined;
+    if (filters?.schoolId && filters.schoolId !== "ALL") {
+      targetSchoolId = await resolveValidSchoolId(filters.schoolId);
+    } else if (ctx.schoolId && ctx.userRole !== "SUPER_ADMIN" && ctx.userRole !== "DEPARTMENT_ADMIN") {
+      targetSchoolId = await resolveValidSchoolId(ctx.schoolId, { fallbackToFirst: true });
     }
 
     if (targetSchoolId) {
@@ -738,7 +760,12 @@ export async function getStudentCredentialsOverview(filters?: {
     }
 
     // Campus Scoping
-    let targetCampusId = ctx.campusId || (filters?.campusId && filters.campusId !== "ALL" ? filters.campusId : undefined);
+    let targetCampusId: string | undefined;
+    if (ctx.userRole === "VICE_PRINCIPAL" && ctx.campusId) {
+      targetCampusId = await resolveValidCampusId(ctx.campusId, { schoolId: targetSchoolId });
+    } else if (filters?.campusId && filters.campusId !== "ALL") {
+      targetCampusId = await resolveValidCampusId(filters.campusId, { schoolId: targetSchoolId });
+    }
     if (targetCampusId) {
       andConditions.push({ classRoom: { campusId: targetCampusId } });
     }

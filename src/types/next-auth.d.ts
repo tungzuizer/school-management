@@ -35,5 +35,6 @@ declare module "next-auth/jwt" {
     districtWardId?: string;
     schoolId?: string;
     campusId?: string;
+    syncedAt?: number;
   }
 }

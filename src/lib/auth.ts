@@ -12,14 +12,21 @@ import bcrypt from "bcryptjs";
 import prisma from "./prisma";
 import { checkLoginRateLimit } from "./rate-limiter";
 import { logSecurityEvent } from "./security-logger";
+import {
+  isLegacyOrDemoId,
+  resolveTenantOrgIds,
+  syncTenantIdentityFromDb,
+} from "./tenant-resolver";
 
 export interface DemoAccountMetadata {
   role: string;
   name: string;
-  departmentId?: string;
-  districtWardId?: string;
-  schoolId?: string;
-  campusId?: string;
+  departmentCodeHint?: string;
+  departmentNameHint?: string;
+  districtWardCodeHint?: string;
+  districtWardNameHint?: string;
+  schoolHint?: string;
+  campusHint?: string;
 }
 
 // Bảng danh mục 16 tài khoản demo chuẩn hóa của Trường Tiểu học Phố Lu & Cơ quan quản lý
@@ -31,105 +38,116 @@ export const DEMO_ACCOUNTS_MAP: Record<string, DemoAccountMetadata> = {
   "admin.sogd.laocai@gmail.com": {
     role: "DEPARTMENT_ADMIN",
     name: "Lãnh đạo Sở GD&ĐT (Bà Dương Bích Nguyệt)",
-    departmentId: "sogd_laocai",
+    departmentCodeHint: "LC-SGDDT",
+    departmentNameHint: "Lào Cai",
   },
   "gd.baothang@gmail.com": {
     role: "DISTRICT_ADMIN",
     name: "Lãnh đạo Phòng GD&ĐT (ThS. Bùi Thị Hải Vân)",
-    districtWardId: "pgd_baothang",
+    departmentCodeHint: "LC-SGDDT",
+    districtWardCodeHint: "LC-BAOTHANG",
+    districtWardNameHint: "Phòng Giáo dục",
   },
   "ubnd.baothang@gmail.com": {
     role: "WARD_ADMIN",
     name: "Cán bộ Giáo dục Xã / Chủ tịch UBND",
-    districtWardId: "ubnd_pholu",
+    departmentCodeHint: "LC-SGDDT",
+    districtWardCodeHint: "LC-XABAOTHANG",
+    districtWardNameHint: "UBND Xã Bảo Thắng",
   },
   "hieutruong.thpholu@gmail.com": {
     role: "ADMIN",
     name: "ThS. Trần Thị Thanh Hà (Hiệu trưởng)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "ketoan.thpholu@gmail.com": {
     role: "ADMIN",
     name: "Nguyễn Thị Phương Mai (Kế toán trưởng)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "pht.trungtam@gmail.com": {
     role: "VICE_PRINCIPAL",
     name: "ThS. Nguyễn Văn Trung (PHT Trung tâm)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_trungtam",
+    schoolHint: "Phố Lu",
+    campusHint: "Trung tâm",
   },
   "pht.sonha1@gmail.com": {
     role: "VICE_PRINCIPAL",
     name: "Thầy Nguyễn Văn Sơn (PHT Sơn Hà 1)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_sonha1",
+    schoolHint: "Phố Lu",
+    campusHint: "Sơn Hà 1",
   },
   "pht.sonha2@gmail.com": {
     role: "VICE_PRINCIPAL",
     name: "Cô Hoàng Thị Hà (PHT Sơn Hà 2)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_sonha2",
+    schoolHint: "Phố Lu",
+    campusHint: "Sơn Hà 2",
   },
   "pht.sonhai@gmail.com": {
     role: "VICE_PRINCIPAL",
     name: "Thầy Lê Văn Hải (PHT Sơn Hải)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_sonhai",
+    schoolHint: "Phố Lu",
+    campusHint: "Sơn Hải",
+  },
+  "pht.tanthanh@gmail.com": {
+    role: "VICE_PRINCIPAL",
+    name: "Nguyễn Thị Nga (PHT Tân Thành)",
+    schoolHint: "Phố Lu",
+    campusHint: "Tân Thành",
   },
   "pht.pholu3@gmail.com": {
     role: "VICE_PRINCIPAL",
     name: "Cô Đặng Thị Lu (PHT Phố Lu 3)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_pholu3",
+    schoolHint: "Phố Lu",
+    campusHint: "Phố Lu 3",
   },
   "pht.antien@gmail.com": {
     role: "VICE_PRINCIPAL",
     name: "Thầy Phạm Văn Tiến (PHT An Tiến)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_antien",
+    schoolHint: "Phố Lu",
+    campusHint: "An Tiến",
   },
   "to.khoi1@gmail.com": {
     role: "SUBJECT_HEAD",
     name: "Cô Vũ Thị Hoa (Tổ trưởng Khối 1)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "to.khoi2@gmail.com": {
     role: "SUBJECT_HEAD",
     name: "Cô Phạm Thị Lan (Tổ trưởng Khối 2)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "to.khoi3@gmail.com": {
     role: "SUBJECT_HEAD",
     name: "Thầy Đinh Văn Nam (Tổ trưởng Khối 3)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "to.khoi4@gmail.com": {
     role: "SUBJECT_HEAD",
     name: "Cô Hoàng Thị Mai (Tổ trưởng Khối 4)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "to.khoi5@gmail.com": {
     role: "SUBJECT_HEAD",
     name: "Thầy Bùi Quang Hưng (Tổ trưởng Khối 5)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "to.dacthu@gmail.com": {
     role: "SUBJECT_HEAD",
     name: "Cô Đào Thị Linh (Tổ trưởng Tổ Đặc thù)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "giaovien.thpholu@gmail.com": {
     role: "TEACHER",
     name: "Cô Nguyễn Thu Hằng (GVCN 1A1)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_trungtam",
+    schoolHint: "Phố Lu",
+    campusHint: "Trung tâm",
   },
   "hocsinh.thpholu@gmail.com": {
     role: "STUDENT",
     name: "Nguyễn Minh Khang (Lớp 1A1)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_trungtam",
+    schoolHint: "Phố Lu",
+    campusHint: "Trung tâm",
   },
   // Legacy demo & convenience aliases
   "superadmin@gmail.com": {
@@ -139,7 +157,8 @@ export const DEMO_ACCOUNTS_MAP: Record<string, DemoAccountMetadata> = {
   "sogd.laocai@gmail.com": {
     role: "DEPARTMENT_ADMIN",
     name: "Văn phòng Sở GD&ĐT Tỉnh Lào Cai",
-    departmentId: "sogd_laocai",
+    departmentCodeHint: "LC-SGDDT",
+    departmentNameHint: "Lào Cai",
   },
   "superadmin@school.edu.vn": {
     role: "SUPER_ADMIN",
@@ -148,74 +167,74 @@ export const DEMO_ACCOUNTS_MAP: Record<string, DemoAccountMetadata> = {
   "admin@school.edu.vn": {
     role: "ADMIN",
     name: "ThS. Trần Thị Thanh Hà (Hiệu trưởng)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "hieutruong@school.edu.vn": {
     role: "ADMIN",
     name: "ThS. Trần Thị Thanh Hà (Hiệu trưởng)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "hieutruong@gmail.com": {
     role: "ADMIN",
     name: "ThS. Trần Thị Thanh Hà (Hiệu trưởng)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "principal@school.edu.vn": {
     role: "ADMIN",
     name: "ThS. Trần Thị Thanh Hà (Hiệu trưởng)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "principal.thpholu@gmail.com": {
     role: "ADMIN",
     name: "ThS. Trần Thị Thanh Hà (Hiệu trưởng)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "ketoan@school.edu.vn": {
     role: "ADMIN",
     name: "Nguyễn Thị Phương Mai (Kế toán trưởng)",
-    schoolId: "sch_th_pholu",
+    schoolHint: "Phố Lu",
   },
   "pht.trungtam@school.edu.vn": {
     role: "VICE_PRINCIPAL",
     name: "ThS. Nguyễn Văn Trung (PHT Trung tâm)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_trungtam",
+    schoolHint: "Phố Lu",
+    campusHint: "Trung tâm",
   },
   "teacher@school.edu.vn": {
     role: "TEACHER",
     name: "Trần Thị Hoa (GVCN 1A1)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_trungtam",
+    schoolHint: "Phố Lu",
+    campusHint: "Trung tâm",
   },
   "giaovien@school.edu.vn": {
     role: "TEACHER",
     name: "Cô Nguyễn Thu Hằng (GVCN 1A1)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_trungtam",
+    schoolHint: "Phố Lu",
+    campusHint: "Trung tâm",
   },
   "student@school.edu.vn": {
     role: "STUDENT",
     name: "Nguyễn Văn An (Mã: HS26100001)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_trungtam",
+    schoolHint: "Phố Lu",
+    campusHint: "Trung tâm",
   },
   "hocsinh@school.edu.vn": {
     role: "STUDENT",
     name: "Nguyễn Minh Khang (Lớp 1A1)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_trungtam",
+    schoolHint: "Phố Lu",
+    campusHint: "Trung tâm",
   },
   "hs26100001@gmail.com": {
     role: "STUDENT",
     name: "Nguyễn Văn An (Mã: HS26100001)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_trungtam",
+    schoolHint: "Phố Lu",
+    campusHint: "Trung tâm",
   },
   "hs26100002@gmail.com": {
     role: "STUDENT",
     name: "Trần Thị Bình (Mã: HS26100002)",
-    schoolId: "sch_th_pholu",
-    campusId: "cmp_trungtam",
+    schoolHint: "Phố Lu",
+    campusHint: "Trung tâm",
   },
 };
 
@@ -372,10 +391,33 @@ export const authOptions: NextAuthOptions = {
               let resolvedRole = user.role;
               let resolvedName = user.name || demoMeta?.name || "Người dùng Phố Lu";
 
+              // Resolve valid DB CUIDs (never persist or emit hardcoded mock IDs like "sch_th_pholu")
+              const resolvedOrg = await resolveTenantOrgIds(
+                {
+                  schoolId: user.schoolId,
+                  campusId: user.campusId,
+                  departmentId: user.departmentId,
+                  districtWardId: user.districtWardId,
+                  schoolNameHint: demoMeta?.schoolHint,
+                  campusNameHint: demoMeta?.campusHint,
+                  departmentCodeHint: demoMeta?.departmentCodeHint,
+                  departmentNameHint: demoMeta?.departmentNameHint,
+                  districtWardCodeHint: demoMeta?.districtWardCodeHint,
+                  districtWardNameHint: demoMeta?.districtWardNameHint,
+                },
+                { fallbackToFirstSchool: Boolean(demoMeta?.schoolHint) }
+              );
+
               // SELF-HEALING: Nếu tài khoản trong DB có role không khớp với demoMeta hoặc bị lệch thành STUDENT
               const needsRoleHealing =
                 (expectedRole && expectedRole !== "STUDENT" && user.role === "STUDENT") ||
                 (demoMeta?.role && user.role !== demoMeta.role);
+
+              const needsOrgHealing =
+                isLegacyOrDemoId(user.schoolId) ||
+                isLegacyOrDemoId(user.campusId) ||
+                (Boolean(resolvedOrg.schoolId) && user.schoolId !== resolvedOrg.schoolId && !user.schoolId) ||
+                (Boolean(resolvedOrg.campusId) && user.campusId !== resolvedOrg.campusId && !user.campusId);
 
               if (needsRoleHealing) {
                 const targetRole = (demoMeta?.role || expectedRole) as any;
@@ -389,8 +431,10 @@ export const authOptions: NextAuthOptions = {
                     data: {
                       role: targetRole,
                       name: resolvedName,
-                      schoolId: user.schoolId || demoMeta?.schoolId || "sch_th_pholu",
-                      campusId: user.campusId || demoMeta?.campusId || null,
+                      schoolId: resolvedOrg.schoolId ?? null,
+                      campusId: resolvedOrg.campusId ?? null,
+                      departmentId: resolvedOrg.departmentId ?? null,
+                      districtWardId: resolvedOrg.districtWardId ?? null,
                     },
                   });
                   // Dọn dẹp bản ghi Student tạo nhầm nếu có
@@ -402,6 +446,20 @@ export const authOptions: NextAuthOptions = {
                 } catch (healErr) {
                   console.error("Self-heal user role error:", healErr);
                 }
+              } else if (needsOrgHealing) {
+                try {
+                  await prisma.user.update({
+                    where: { id: user.id },
+                    data: {
+                      schoolId: resolvedOrg.schoolId ?? null,
+                      campusId: resolvedOrg.campusId ?? null,
+                      departmentId: resolvedOrg.departmentId ?? null,
+                      districtWardId: resolvedOrg.districtWardId ?? null,
+                    },
+                  });
+                } catch (healOrgErr) {
+                  console.error("Self-heal user org error:", healOrgErr);
+                }
               }
 
               return {
@@ -412,10 +470,10 @@ export const authOptions: NextAuthOptions = {
                 image: sanitizeImageUrl(user.image),
                 isApproved: user.isApproved ?? true,
                 mustChangePassword: mustChange,
-                departmentId: user.departmentId || demoMeta?.departmentId || undefined,
-                districtWardId: user.districtWardId || demoMeta?.districtWardId || undefined,
-                schoolId: user.schoolId || demoMeta?.schoolId || undefined,
-                campusId: user.campusId || demoMeta?.campusId || undefined,
+                departmentId: resolvedOrg.departmentId,
+                districtWardId: resolvedOrg.districtWardId,
+                schoolId: resolvedOrg.schoolId,
+                campusId: resolvedOrg.campusId,
               };
             } else {
               console.error("DB User found but isPasswordValid is false for:", email, { isDemoAccount, isDemoAllowed, isAcceptedDemoPassword });
@@ -478,6 +536,25 @@ export const authOptions: NextAuthOptions = {
               : "Nguyễn Minh Khang (Lớp 1A1)"
           );
 
+          const isSchoolScopedRole =
+            role === "ADMIN" ||
+            role === "VICE_PRINCIPAL" ||
+            role === "SUBJECT_HEAD" ||
+            role === "TEACHER" ||
+            role === "STUDENT";
+
+          const resolvedOrg = await resolveTenantOrgIds(
+            {
+              schoolNameHint: demoMeta?.schoolHint,
+              campusNameHint: demoMeta?.campusHint,
+              departmentCodeHint: demoMeta?.departmentCodeHint,
+              departmentNameHint: demoMeta?.departmentNameHint,
+              districtWardCodeHint: demoMeta?.districtWardCodeHint,
+              districtWardNameHint: demoMeta?.districtWardNameHint,
+            },
+            { fallbackToFirstSchool: Boolean(demoMeta?.schoolHint) || isSchoolScopedRole }
+          );
+
           try {
             const hashedPassword = await bcrypt.hash(inputPassword, 10);
             user = await prisma.user.create({
@@ -486,10 +563,10 @@ export const authOptions: NextAuthOptions = {
                 password: hashedPassword,
                 name,
                 role: role as any,
-                departmentId: demoMeta?.departmentId || null,
-                districtWardId: demoMeta?.districtWardId || null,
-                schoolId: demoMeta?.schoolId || null,
-                campusId: demoMeta?.campusId || null,
+                departmentId: resolvedOrg.departmentId || null,
+                districtWardId: resolvedOrg.districtWardId || null,
+                schoolId: resolvedOrg.schoolId || null,
+                campusId: resolvedOrg.campusId || null,
                 isApproved: true,
                 mustChangePassword: false,
               },
@@ -550,7 +627,7 @@ export const authOptions: NextAuthOptions = {
               };
             }
           } catch {
-            // Trường hợp DB bị lỗi hoặc offline: Cấp quyền Demo session trực tiếp
+            // Trường hợp DB bị lỗi hoặc offline: Cấp quyền Demo session trực tiếp (không gắn ID giả)
           }
 
           return {
@@ -560,10 +637,10 @@ export const authOptions: NextAuthOptions = {
             role,
             isApproved: true,
             mustChangePassword: false,
-            departmentId: demoMeta?.departmentId,
-            districtWardId: demoMeta?.districtWardId,
-            schoolId: demoMeta?.schoolId,
-            campusId: demoMeta?.campusId,
+            departmentId: resolvedOrg.departmentId,
+            districtWardId: resolvedOrg.districtWardId,
+            schoolId: resolvedOrg.schoolId,
+            campusId: resolvedOrg.campusId,
           };
         }
 
@@ -573,9 +650,12 @@ export const authOptions: NextAuthOptions = {
   ],
   callbacks: {
     async jwt({ token, user, trigger, session }) {
+      const nowSec = Math.floor(Date.now() / 1000);
+
       if (user) {
         token.role = user.role;
         token.id = user.id;
+        token.email = user.email || token.email;
         token.image = sanitizeImageUrl(user.image);
         token.isApproved = user.isApproved;
         token.mustChangePassword = user.mustChangePassword;
@@ -583,6 +663,46 @@ export const authOptions: NextAuthOptions = {
         token.districtWardId = user.districtWardId;
         token.schoolId = user.schoolId;
         token.campusId = user.campusId;
+        token.syncedAt = nowSec;
+      } else {
+        const hasDemoOrLegacyId =
+          !token.id ||
+          String(token.id).startsWith("demo-") ||
+          isLegacyOrDemoId(token.schoolId) ||
+          isLegacyOrDemoId(token.campusId) ||
+          isLegacyOrDemoId(token.departmentId) ||
+          isLegacyOrDemoId(token.districtWardId);
+
+        const isSyncExpired = typeof token.syncedAt !== "number" || nowSec - token.syncedAt >= 5;
+
+        if (hasDemoOrLegacyId || isSyncExpired) {
+          const synced = await syncTenantIdentityFromDb({
+            id: token.id,
+            email: token.email,
+            name: token.name,
+            role: token.role,
+            isApproved: token.isApproved,
+            mustChangePassword: token.mustChangePassword,
+            departmentId: token.departmentId,
+            districtWardId: token.districtWardId,
+            schoolId: token.schoolId,
+            campusId: token.campusId,
+          });
+
+          if (synced.id) token.id = synced.id;
+          if (synced.role) token.role = synced.role;
+          if (synced.name) token.name = synced.name;
+          if (synced.email) token.email = synced.email;
+          if (typeof synced.isApproved === "boolean") token.isApproved = synced.isApproved;
+          if (typeof synced.mustChangePassword === "boolean") {
+            token.mustChangePassword = synced.mustChangePassword;
+          }
+          token.departmentId = synced.departmentId;
+          token.districtWardId = synced.districtWardId;
+          token.schoolId = synced.schoolId;
+          token.campusId = synced.campusId;
+          token.syncedAt = nowSec;
+        }
       }
 
       if (trigger === "update" && session) {

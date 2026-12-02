@@ -13,6 +13,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { LessonPlanStatus, Role } from "@prisma/client";
 import { getTenantContext } from "@/lib/tenant";
+import { resolveValidSchoolId, resolveValidCampusId } from "@/lib/tenant-resolver";
 import { recordAuditLog } from "@/lib/audit-logger";
 
 // Get all lesson plans for admin / superadmin approval portal
@@ -44,15 +45,15 @@ export async function getLessonPlansForAdmin(schoolId?: string, campusId?: strin
     let targetCampusId: string | undefined;
 
     if (schoolId && schoolId !== "ALL" && schoolId !== "") {
-      targetSchoolId = schoolId;
+      targetSchoolId = await resolveValidSchoolId(schoolId);
     } else if (ctx?.schoolId && ctx?.userRole !== "SUPER_ADMIN" && ctx?.userRole !== "ADMIN") {
-      targetSchoolId = ctx.schoolId;
+      targetSchoolId = await resolveValidSchoolId(ctx.schoolId, { fallbackToFirst: true });
     }
 
-    if (ctx?.campusId) {
-      targetCampusId = ctx.campusId;
+    if (ctx?.userRole === "VICE_PRINCIPAL" && ctx.campusId) {
+      targetCampusId = await resolveValidCampusId(ctx.campusId, { schoolId: targetSchoolId });
     } else if (campusId && campusId !== "ALL" && campusId !== "") {
-      targetCampusId = campusId;
+      targetCampusId = await resolveValidCampusId(campusId, { schoolId: targetSchoolId });
     }
 
     const where: any = {

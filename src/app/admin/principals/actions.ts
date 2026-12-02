@@ -15,6 +15,11 @@ import { Role, ScopeType } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { recordAuditLog } from "@/lib/audit-logger";
 import { revalidatePath } from "next/cache";
+import {
+  resolveValidDepartmentId,
+  resolveValidDistrictWardId,
+  resolveValidSchoolId,
+} from "@/lib/tenant-resolver";
 
 export interface PrincipalUserItem {
   id: string;
@@ -400,32 +405,47 @@ export async function createPrincipalAccount(data: {
     const existing = await prisma.user.findUnique({ where: { email: cleanEmail } });
     if (existing) return { success: false, error: "Email này đã tồn tại trong hệ thống" };
 
-    let schoolId = data.schoolId || undefined;
-    let deptId = data.departmentId || undefined;
-    let wardId = data.districtWardId || undefined;
-    let campusId = data.role === Role.ADMIN ? undefined : (data.campusId || undefined);
+    let schoolId = data.schoolId?.trim() || undefined;
+    let deptId = data.departmentId?.trim() || undefined;
+    let wardId = data.districtWardId?.trim() || undefined;
+    let campusId = data.role === Role.ADMIN ? undefined : (data.campusId?.trim() || undefined);
 
     if (campusId) {
       const campus = await prisma.campus.findUnique({
         where: { id: campusId },
         select: { schoolId: true, school: { select: { departmentId: true, districtWardId: true } } },
       });
-      if (campus) {
-        if (!schoolId) schoolId = campus.schoolId;
-        if (!deptId && campus.school?.departmentId) deptId = campus.school.departmentId;
-        if (!wardId && campus.school?.districtWardId) wardId = campus.school.districtWardId;
+      if (!campus) {
+        return { success: false, error: "Phân hiệu được chọn không tồn tại trong hệ thống" };
+      }
+      if (!schoolId) schoolId = campus.schoolId;
+      if (!deptId && campus.school?.departmentId) deptId = campus.school.departmentId;
+      if (!wardId && campus.school?.districtWardId) wardId = campus.school.districtWardId;
+    }
+
+    if (schoolId) {
+      const validSchoolId = await resolveValidSchoolId(schoolId);
+      if (!validSchoolId) {
+        return { success: false, error: "Trường học được chọn không tồn tại trong hệ thống" };
+      }
+      schoolId = validSchoolId;
+      if (!deptId || !wardId) {
+        const sch = await prisma.school.findUnique({
+          where: { id: schoolId },
+          select: { departmentId: true, districtWardId: true },
+        });
+        if (sch) {
+          if (!deptId && sch.departmentId) deptId = sch.departmentId;
+          if (!wardId && sch.districtWardId) wardId = sch.districtWardId;
+        }
       }
     }
 
-    if (schoolId && (!deptId || !wardId)) {
-      const sch = await prisma.school.findUnique({
-        where: { id: schoolId },
-        select: { departmentId: true, districtWardId: true },
-      });
-      if (sch) {
-        if (!deptId && sch.departmentId) deptId = sch.departmentId;
-        if (!wardId && sch.districtWardId) wardId = sch.districtWardId;
-      }
+    if (deptId) {
+      deptId = await resolveValidDepartmentId(deptId);
+    }
+    if (wardId) {
+      wardId = await resolveValidDistrictWardId(wardId);
     }
 
     const hashedPassword = await bcrypt.hash(data.password, 10);

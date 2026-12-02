@@ -10,6 +10,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import prisma from "@/lib/prisma";
+import { resolveValidSchoolId, resolveValidCampusId } from "@/lib/tenant-resolver";
 import TT15EvaluationClient from "@/app/admin/tt15-evaluation/TT15EvaluationClient";
 
 export const metadata = {
@@ -30,8 +31,11 @@ export default async function VicePrincipalTT15EvaluationPage(props: {
     redirect("/vice-principal/dashboard");
   }
 
-  const schoolId = session.user.schoolId;
-  const campusId = session.user.campusId;
+  const schoolId = await resolveValidSchoolId(session.user.schoolId);
+  const campusId =
+    role === "VICE_PRINCIPAL" && session.user.campusId
+      ? await resolveValidCampusId(session.user.campusId, { schoolId })
+      : undefined;
 
   // List the campuses & school points the VP can evaluate
   const filter: any = {};

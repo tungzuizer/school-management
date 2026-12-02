@@ -3,6 +3,7 @@
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { resolveValidSchoolId } from "@/lib/tenant-resolver";
 
 // Helper function to resolve effective schoolId for Admin
 async function getEffectiveSchoolId() {
@@ -10,14 +11,16 @@ async function getEffectiveSchoolId() {
     const session = await getServerSession(authOptions);
     if (!session?.user) return null;
 
-    if (session.user.schoolId) return session.user.schoolId;
+    const validSessionSchoolId = await resolveValidSchoolId(session.user.schoolId);
+    if (validSessionSchoolId) return validSessionSchoolId;
 
-    if (session.user.id) {
+    if (session.user.id && !session.user.id.startsWith("demo-")) {
       const dbUser = await prisma.user.findUnique({
         where: { id: session.user.id },
         select: { schoolId: true },
       });
-      if (dbUser?.schoolId) return dbUser.schoolId;
+      const validDbSchoolId = await resolveValidSchoolId(dbUser?.schoolId);
+      if (validDbSchoolId) return validDbSchoolId;
     }
 
     const firstSchool = await prisma.school.findFirst({ select: { id: true } });

@@ -3,6 +3,7 @@
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { getTenantContext, assertCampusAccess, TenantContext } from "@/lib/tenant";
+import { resolveValidSchoolId } from "@/lib/tenant-resolver";
 import { fetchAggregatedSchoolData } from "@/lib/ai-assistant/data-aggregator";
 import { defaultAiAnalysisEngine } from "@/lib/ai-assistant/analysis-engine";
 import {
@@ -284,7 +285,7 @@ export async function updateAiThresholdAction(
       return { success: false, error: "Chỉ Hiệu trưởng mới có quyền thay đổi ngưỡng cảnh báo." };
     }
 
-    const schoolId = ctx.schoolId;
+    const schoolId = await resolveValidSchoolId(ctx.schoolId, { fallbackToFirst: true });
     if (!schoolId) {
       return { success: false, error: "Không tìm thấy thông tin trường học." };
     }

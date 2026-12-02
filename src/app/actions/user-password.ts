@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { validatePasswordPolicy, logSecurityEvent } from "@/lib/security-logger";
+import { resolveTenantOrgIds } from "@/lib/tenant-resolver";
 
 export async function changeOwnPassword(newPassword: string) {
   try {
@@ -74,13 +75,23 @@ export async function changeOwnPassword(newPassword: string) {
           },
         });
       } else {
-        // Tạo user mới trong DB cho demo user
+        const resolvedOrg = await resolveTenantOrgIds({
+          schoolId: session.user.schoolId,
+          campusId: session.user.campusId,
+          departmentId: session.user.departmentId,
+          districtWardId: session.user.districtWardId,
+        });
+        // Tạo user mới trong DB cho demo user (chỉ dùng ID tổ chức hợp lệ trong DB)
         await prisma.user.create({
           data: {
             email: session.user.email,
             password: hashedPassword,
             name: session.user.name || "User",
             role: (session.user.role as any) || "TEACHER",
+            schoolId: resolvedOrg.schoolId || null,
+            campusId: resolvedOrg.campusId || null,
+            departmentId: resolvedOrg.departmentId || null,
+            districtWardId: resolvedOrg.districtWardId || null,
             mustChangePassword: false,
           },
         });

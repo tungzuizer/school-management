@@ -11,6 +11,7 @@
 import prisma from "@/lib/prisma";
 import { getTenantContext } from "@/lib/tenant";
 import { cache, withCache, CACHE_TAGS } from "@/lib/cache";
+import { resolveValidSchoolId } from "@/lib/tenant-resolver";
 
 export async function getClasses(search?: string, campusId?: string, gradeLevel?: number, schoolId?: string) {
   try {
@@ -189,17 +190,14 @@ export async function createClass(data: { name: string; gradeLevel: number; scho
 
     const gradeLevel = Number(data.gradeLevel) || 6;
 
-    let resolvedSchoolId = data.schoolId?.trim();
-    if (!resolvedSchoolId) {
+    let rawSchoolId = data.schoolId?.trim();
+    if (!rawSchoolId) {
       try {
         const ctx = await getTenantContext();
-        if (ctx.schoolId) resolvedSchoolId = ctx.schoolId;
+        if (ctx.schoolId) rawSchoolId = ctx.schoolId;
       } catch {}
     }
-    if (!resolvedSchoolId) {
-      const firstSchool = await prisma.school.findFirst({ select: { id: true } });
-      if (firstSchool) resolvedSchoolId = firstSchool.id;
-    }
+    const resolvedSchoolId = await resolveValidSchoolId(rawSchoolId, { fallbackToFirst: true });
     if (!resolvedSchoolId) {
       return { success: false, error: "Vui lòng chọn trường học" };
     }
@@ -244,17 +242,14 @@ export async function updateClass(id: string, data: { name: string; gradeLevel: 
 
     const gradeLevel = Number(data.gradeLevel) || 6;
 
-    let resolvedSchoolId = data.schoolId?.trim();
-    if (!resolvedSchoolId) {
+    let rawSchoolId = data.schoolId?.trim();
+    if (!rawSchoolId) {
       try {
         const ctx = await getTenantContext();
-        if (ctx.schoolId) resolvedSchoolId = ctx.schoolId;
+        if (ctx.schoolId) rawSchoolId = ctx.schoolId;
       } catch {}
     }
-    if (!resolvedSchoolId) {
-      const firstSchool = await prisma.school.findFirst({ select: { id: true } });
-      if (firstSchool) resolvedSchoolId = firstSchool.id;
-    }
+    const resolvedSchoolId = await resolveValidSchoolId(rawSchoolId, { fallbackToFirst: true });
 
     let campusId: string | null = data.campusId?.trim() || null;
     if (campusId) {

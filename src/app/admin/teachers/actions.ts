@@ -14,6 +14,7 @@ import { getTenantContext, isSuperAdmin } from "@/lib/tenant";
 import { recordAuditLog } from "@/lib/audit-logger";
 import { resolveUniqueTeacherEmail, DEFAULT_INITIAL_PASSWORD } from "@/lib/account-automation";
 import { cache, withCache, CACHE_TAGS } from "@/lib/cache";
+import { resolveValidSchoolId, resolveValidCampusId } from "@/lib/tenant-resolver";
 
 export interface TeacherCredentialItem {
   id: string; // teacherId
@@ -42,18 +43,29 @@ function assertPrincipalOrAdmin(ctx: { userRole?: string; userEmail?: string }) 
 }
 
 export async function getTeachers(search?: string, specialty?: string, schoolId?: string, campusId?: string) {
-  let resolvedSchoolId = schoolId && schoolId !== "ALL" && schoolId !== "" ? schoolId : undefined;
+  let resolvedSchoolId: string | undefined;
   let userRole: string | undefined;
 
   try {
     const ctx = await getTenantContext();
     userRole = ctx.userRole;
-    if (!resolvedSchoolId && ctx.schoolId && ctx.userRole !== "SUPER_ADMIN" && ctx.userRole !== "ADMIN") {
-      resolvedSchoolId = ctx.schoolId;
+    if (schoolId && schoolId !== "ALL" && schoolId !== "") {
+      resolvedSchoolId = await resolveValidSchoolId(schoolId);
+    } else if (ctx.schoolId && ctx.userRole !== "SUPER_ADMIN" && ctx.userRole !== "ADMIN") {
+      resolvedSchoolId = await resolveValidSchoolId(ctx.schoolId, { fallbackToFirst: true });
     }
-  } catch { /* allow */ }
+  } catch {
+    if (schoolId && schoolId !== "ALL" && schoolId !== "") {
+      resolvedSchoolId = await resolveValidSchoolId(schoolId);
+    }
+  }
 
-  const cacheKey = `admin:teachers:${resolvedSchoolId || "all"}:${campusId || "all"}:${specialty || "all"}:${search || "all"}:${userRole || "guest"}`;
+  const resolvedCampusId =
+    campusId && campusId !== "ALL" && campusId !== ""
+      ? await resolveValidCampusId(campusId, { schoolId: resolvedSchoolId })
+      : undefined;
+
+  const cacheKey = `admin:teachers:${resolvedSchoolId || "all"}:${resolvedCampusId || "all"}:${specialty || "all"}:${search || "all"}:${userRole || "guest"}`;
 
   return withCache(cacheKey, 60, async () => {
     const where: any = {};
@@ -62,11 +74,11 @@ export async function getTeachers(search?: string, specialty?: string, schoolId?
       where.user = { ...(where.user || {}), schoolId: resolvedSchoolId };
     }
 
-    if (campusId && campusId !== "ALL" && campusId !== "") {
+    if (resolvedCampusId) {
       where.OR = [
-        { user: { campusId } },
-        { homeroomClasses: { some: { campusId } } },
-        { teachingAssignments: { some: { classRoom: { campusId } } } },
+        { user: { campusId: resolvedCampusId } },
+        { homeroomClasses: { some: { campusId: resolvedCampusId } } },
+        { teachingAssignments: { some: { classRoom: { campusId: resolvedCampusId } } } },
       ];
     }
 
@@ -156,26 +168,28 @@ export async function createTeacher(data: {
 }) {
   try {
     let schoolDomain = "school.edu.vn";
-    let schoolIdToUse: string | undefined = undefined;
+    let rawCtxSchoolId: string | undefined;
     try {
       const ctx = await getTenantContext();
-      if (ctx.schoolId) {
-        schoolIdToUse = ctx.schoolId;
-        const sch = await prisma.school.findUnique({ where: { id: ctx.schoolId }, select: { name: true } });
-        if (sch?.name) {
-          const cleanName = sch.name
-            .normalize("NFD")
-            .replace(/[̀-ͯ]/g, "")
-            .replace(/đ/g, "d")
-            .replace(/Đ/g, "D")
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, "");
-          if (cleanName) {
-            schoolDomain = `${cleanName}.edu.vn`;
-          }
+      if (ctx.schoolId) rawCtxSchoolId = ctx.schoolId;
+    } catch {}
+
+    const schoolIdToUse = await resolveValidSchoolId(rawCtxSchoolId, { fallbackToFirst: true });
+    if (schoolIdToUse) {
+      const sch = await prisma.school.findUnique({ where: { id: schoolIdToUse }, select: { name: true } });
+      if (sch?.name) {
+        const cleanName = sch.name
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/đ/g, "d")
+          .replace(/Đ/g, "D")
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "");
+        if (cleanName) {
+          schoolDomain = `${cleanName}.edu.vn`;
         }
       }
-    } catch {}
+    }
 
     const existingUsers = await prisma.user.findMany({ select: { email: true } });
     const existingEmails = new Set(existingUsers.map((u) => u.email.toLowerCase()));
@@ -324,26 +338,28 @@ export async function createBulkTeachers(teachersData: BulkTeacherInput[]) {
     const existingEmails = new Set(existingUsers.map((u) => u.email.toLowerCase()));
 
     let schoolDomain = "school.edu.vn";
-    let schoolIdToUse: string | undefined = undefined;
+    let rawCtxSchoolId: string | undefined;
     try {
       const ctx = await getTenantContext();
-      if (ctx.schoolId) {
-        schoolIdToUse = ctx.schoolId;
-        const sch = await prisma.school.findUnique({ where: { id: ctx.schoolId }, select: { name: true } });
-        if (sch?.name) {
-          const cleanName = sch.name
-            .normalize("NFD")
-            .replace(/[̀-ͯ]/g, "")
-            .replace(/đ/g, "d")
-            .replace(/Đ/g, "D")
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, "");
-          if (cleanName) {
-            schoolDomain = `${cleanName}.edu.vn`;
-          }
+      if (ctx.schoolId) rawCtxSchoolId = ctx.schoolId;
+    } catch {}
+
+    const schoolIdToUse = await resolveValidSchoolId(rawCtxSchoolId, { fallbackToFirst: true });
+    if (schoolIdToUse) {
+      const sch = await prisma.school.findUnique({ where: { id: schoolIdToUse }, select: { name: true } });
+      if (sch?.name) {
+        const cleanName = sch.name
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/đ/g, "d")
+          .replace(/Đ/g, "D")
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "");
+        if (cleanName) {
+          schoolDomain = `${cleanName}.edu.vn`;
         }
       }
-    } catch {}
+    }
 
     let createdCount = 0;
     const errors: string[] = [];
@@ -419,9 +435,11 @@ export async function getTeacherCredentialsOverview(filters?: {
 
     const where: any = {};
 
-    let targetSchoolId = filters?.schoolId && filters.schoolId !== "ALL" ? filters.schoolId : undefined;
-    if (!targetSchoolId && ctx.schoolId && ctx.userRole !== "SUPER_ADMIN" && ctx.userRole !== "DEPARTMENT_ADMIN") {
-      targetSchoolId = ctx.schoolId;
+    let targetSchoolId: string | undefined;
+    if (filters?.schoolId && filters.schoolId !== "ALL") {
+      targetSchoolId = await resolveValidSchoolId(filters.schoolId);
+    } else if (ctx.schoolId && ctx.userRole !== "SUPER_ADMIN" && ctx.userRole !== "DEPARTMENT_ADMIN") {
+      targetSchoolId = await resolveValidSchoolId(ctx.schoolId, { fallbackToFirst: true });
     }
 
     if (targetSchoolId) {
