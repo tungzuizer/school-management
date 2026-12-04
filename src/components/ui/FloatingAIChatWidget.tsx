@@ -332,7 +332,7 @@ export function FloatingAIChatWidget({ userRole = "TEACHER" }: Props) {
                         ? "bg-emerald-500/20 text-emerald-300"
                         : "bg-rose-500/20 text-rose-200"
                     }`}
-                    title={`Model: ${statusInfo.activeModel} | Gateway: ${statusInfo.gateway}`}
+                    title={`Trạng thái: ${statusInfo.connected ? "Live" : "Chưa kết nối"}`}
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${
@@ -346,13 +346,10 @@ export function FloatingAIChatWidget({ userRole = "TEACHER" }: Props) {
                     {statusInfo.checking
                       ? "Đang kiểm tra"
                       : statusInfo.connected
-                      ? "OmniRoute Live"
+                      ? "Live"
                       : "Chưa nối ĐT"}
                   </span>
                 </div>
-                <p className="text-[10px] text-slate-400 font-mono truncate">
-                  {statusInfo.activeModel}
-                </p>
               </div>
             </div>
 
@@ -447,13 +444,10 @@ export function FloatingAIChatWidget({ userRole = "TEACHER" }: Props) {
                   )}
                   <div
                     className={`text-[9px] flex items-center gap-2 mt-1 ${
-                      msg.sender === "user" ? "text-blue-100 justify-end" : "text-slate-400 justify-between"
+                      msg.sender === "user" ? "text-blue-100 justify-end" : "text-slate-400"
                     }`}
                   >
                     <span>{msg.timestamp}</span>
-                    {msg.sender === "ai" && msg.modelUsed && (
-                      <span className="font-mono text-[9px] text-slate-400">{msg.modelUsed}</span>
-                    )}
                   </div>
                 </div>
               </div>
