@@ -331,7 +331,9 @@ export async function getOmniRouteChatStatus(options?: {
       headers: getOmniRouteHeaders(settings.apiKey),
       signal: pingController.signal,
     });
-    gatewayReachable = modelsRes.ok;
+    // Some OmniRoute builds gate GET /v1/models differently from POST /v1/chat/completions (401/403).
+    // Treat HTTP 2xx or 401/403 as gateway reachable so probeModelHealth verifies /v1/chat/completions.
+    gatewayReachable = modelsRes.ok || modelsRes.status === 401 || modelsRes.status === 403;
   } catch {
     gatewayReachable = false;
   } finally {

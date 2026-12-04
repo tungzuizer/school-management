@@ -338,6 +338,27 @@ describe("OmniRoute AI Config & General Chat Security/Feasibility", () => {
     }
   });
 
+  it("GET /api/chat/status treats 401 on /v1/models as reachable gateway and verifies /v1/chat/completions", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/models")) {
+        return new Response(JSON.stringify({ error: { code: "invalid_api_key" } }), { status: 401 });
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: "1" } }] }), { status: 200 });
+    });
+
+    try {
+      const res = await chatStatusRoute(new Request("https://app.test/api/chat/status?probe=true&force=true"));
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.connected).toBe(true);
+      expect(data.info.omniroute_gateway).toBe("connected");
+      expect(data.info.active_model).toBe("gemini-2.5-flash");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it("POST /api/chat streams SSE chunks and enforces authentication and STUDENT scoping", async () => {
     sessionState.user = null;
     const unauthChat = await chatRoute(
