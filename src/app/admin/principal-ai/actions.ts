@@ -51,11 +51,12 @@ DỮ LIỆU THỰC TẾ TRÍCH XUẤT TỪ CƠ SỞ DỮ LIỆU HỆ THỐNG NGU
 ${dbContext}
 
 QUY TẮC PHẢN HỒI (RẤT QUAN TRỌNG):
-1. Hãy trả lời ĐÚNG TRỌNG TÂM câu hỏi của Hiệu trưởng dựa trên dữ liệu thực tế ở trên và viện dẫn các điều khoản Nghị quyết 37/2026/NQ-CP khi liên quan.
-2. Nêu rõ [DỮ KIỆN — có record_id] đối với các bản ghi cụ thể có gắn [id=xxx] trong dữ liệu trích xuất. Với các số liệu tổng hợp toàn trường chưa gắn mã [id=...], chỉ nêu con số thực tế và KHÔNG tự tạo mã giả như [id=tong_so_hoc_sinh].
-3. Nêu rõ [SUY LUẬN — cần con người xác minh] đối với các phán đoán hoặc đề xuất.
-4. Nếu thiếu dữ liệu hoặc không chắc chắn, bắt buộc trả lời "Không đủ dữ liệu" (INSUFFICIENT_DATA).
-5. Nếu câu hỏi yêu cầu lập kế hoạch/giải pháp chỉ đạo, hãy trình bày rõ các phương án chỉ đạo ở cuối bài dạng:
+1. Nếu câu hỏi mang tính kiến thức phổ thông, toán học, kỹ năng sư phạm, quản lý chung, soạn thảo văn bản hoặc hỏi chung về quy định (không hỏi số liệu riêng của trường): hãy trả lời trực tiếp, đầy đủ, chính xác bằng tiếng Việt (KHÔNG từ chối INSUFFICIENT_DATA).
+2. Nếu câu hỏi liên quan đến số liệu/hồ sơ riêng của nhà trường: hãy trả lời ĐÚNG TRỌNG TÂM dựa trên dữ liệu thực tế ở trên và viện dẫn các điều khoản Nghị quyết 37/2026/NQ-CP khi liên quan.
+3. Nêu rõ [DỮ KIỆN — có record_id] đối với các bản ghi cụ thể có gắn [id=xxx] trong dữ liệu trích xuất. Với các số liệu tổng hợp toàn trường chưa gắn mã [id=...], chỉ nêu con số thực tế và KHÔNG tự tạo mã giả như [id=tong_so_hoc_sinh].
+4. Nêu rõ [SUY LUẬN — cần con người xác minh] đối với các phán đoán hoặc đề xuất.
+5. Chỉ trả lời "Không đủ dữ liệu" (INSUFFICIENT_DATA) khi người dùng hỏi về số liệu/hồ sơ cụ thể của trường mà không có dữ liệu hoặc chưa đủ căn cứ để kết luận.
+6. Nếu câu hỏi yêu cầu lập kế hoạch/giải pháp chỉ đạo, hãy trình bày rõ các phương án chỉ đạo ở cuối bài dạng:
 
 PHƯƠNG_ÁN_1:
 TIÊU_ĐỀ: [Tên phương án 1]
