@@ -1,7 +1,13 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { getAISettingsConfig, saveAISettingsConfig, testAIConnection } from "./actions";
+import { useState, useEffect, useCallback } from "react";
+import {
+  getAISettingsConfig,
+  getLiveGatewayDiagnostics,
+  rotateTunnelSecretAction,
+  saveAISettingsConfig,
+  testAIConnection,
+} from "./actions";
 import { useToast } from "@/components/ui/Toast";
 import {
   Bot,
@@ -14,41 +20,125 @@ import {
   Cpu,
   Sparkles,
   HelpCircle,
+  RefreshCw,
+  Shield,
+  Copy,
+  Check,
+  Smartphone,
 } from "lucide-react";
+
+type LiveDiagnostics = {
+  connected: boolean;
+  hasApiBase: boolean;
+  tunnelUrl: string;
+  activeModel: string;
+  primaryModel: string;
+  fallbackModel: string;
+  omnirouteGateway: string;
+};
 
 export default function AIConfigPage() {
   const [apiBase, setApiBase] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [hasStoredKey, setHasStoredKey] = useState(false);
   const [model, setModel] = useState("agy/gemini-3.1-flash-lite");
+  const [fallbackModel, setFallbackModel] = useState("antigravity/claude-sonnet-4-6");
+  const [hasTunnelSecret, setHasTunnelSecret] = useState(false);
+  const [tunnelSecretMasked, setTunnelSecretMasked] = useState("");
+  const [freshTunnelSecret, setFreshTunnelSecret] = useState("");
+  const [rotatingSecret, setRotatingSecret] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [originUrl, setOriginUrl] = useState("https://<domain-web-cua-ban>");
+
+  const [diagnostics, setDiagnostics] = useState<LiveDiagnostics | null>(null);
+  const [probing, setProbing] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ success: boolean; text?: string; error?: string | null; latencyMs?: number } | null>(null);
+  const [testResult, setTestResult] = useState<{
+    success: boolean;
+    text?: string;
+    error?: string | null;
+    latencyMs?: number;
+  } | null>(null);
 
   const { showToast, ToastComponent } = useToast();
 
+  const refreshDiagnostics = useCallback(async (force = false) => {
+    setProbing(true);
+    const diag = await getLiveGatewayDiagnostics(force);
+    setProbing(false);
+    if (diag.success && diag.status) {
+      setDiagnostics({
+        connected: diag.status.connected,
+        hasApiBase: diag.status.hasApiBase,
+        tunnelUrl: diag.status.tunnelUrl,
+        activeModel: diag.status.activeModel,
+        primaryModel: diag.status.primaryModel,
+        fallbackModel: diag.status.fallbackModel,
+        omnirouteGateway: diag.status.omnirouteGateway,
+      });
+    }
+  }, []);
+
   useEffect(() => {
+    let active = true;
     async function load() {
-      setLoading(true);
-      const res = await getAISettingsConfig();
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const [res, diag] = await Promise.all([
+        getAISettingsConfig(),
+        getLiveGatewayDiagnostics(false),
+      ]);
+      if (!active) return;
+
+      if (origin) setOriginUrl(origin);
       if (res.success && res.settings) {
         setApiBase(res.settings.apiBase);
         setApiKey(res.settings.apiKey);
         setHasStoredKey(Boolean(res.settings.hasApiKey));
         setModel(res.settings.model);
+        setFallbackModel(res.settings.fallbackModel || "antigravity/claude-sonnet-4-6");
+        setHasTunnelSecret(Boolean(res.settings.hasTunnelSecret));
+        setTunnelSecretMasked(res.settings.tunnelSecretMasked || "");
       } else if (res.error) {
         showToast(res.error, "error");
       }
+
+      if (diag.success && diag.status) {
+        setDiagnostics({
+          connected: diag.status.connected,
+          hasApiBase: diag.status.hasApiBase,
+          tunnelUrl: diag.status.tunnelUrl,
+          activeModel: diag.status.activeModel,
+          primaryModel: diag.status.primaryModel,
+          fallbackModel: diag.status.fallbackModel,
+          omnirouteGateway: diag.status.omnirouteGateway,
+        });
+      }
+
       setLoading(false);
     }
-    load();
+    void load();
+    return () => {
+      active = false;
+    };
   }, [showToast]);
+
+  const handleCopy = async (id: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(id);
+      setTimeout(() => setCopiedKey(null), 2000);
+    } catch {
+      showToast("Không sao chép được vào clipboard", "error");
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    const res = await saveAISettingsConfig({ apiBase, apiKey, model });
+    const res = await saveAISettingsConfig({ apiBase, apiKey, model, fallbackModel });
     setSaving(false);
 
     if (res.success) {
@@ -58,6 +148,7 @@ export default function AIConfigPage() {
         setApiKey(refreshed.settings.apiKey);
         setHasStoredKey(Boolean(refreshed.settings.hasApiKey));
       }
+      await refreshDiagnostics(true);
     } else {
       showToast(res.error || "Lưu cấu hình thất bại", "error");
     }
@@ -75,6 +166,21 @@ export default function AIConfigPage() {
     } else {
       showToast("Kiểm tra kết nối thất bại!", "error");
     }
+    await refreshDiagnostics(true);
+  };
+
+  const handleRotateSecret = async () => {
+    setRotatingSecret(true);
+    const res = await rotateTunnelSecretAction();
+    setRotatingSecret(false);
+    if (res.success && res.secret) {
+      setFreshTunnelSecret(res.secret);
+      setHasTunnelSecret(true);
+      setTunnelSecretMasked(res.masked || "");
+      showToast("Đã tạo mã X-Tunnel-Secret mới! Hãy chép vào Termux trên điện thoại.", "success");
+    } else {
+      showToast(res.error || "Không thể tạo khóa mới", "error");
+    }
   };
 
   if (loading) {
@@ -86,11 +192,14 @@ export default function AIConfigPage() {
     );
   }
 
+  const secretForSnippet = freshTunnelSecret || "<AI_TUNNEL_SECRET_DA_TAO>";
+  const termuxQuickCmd = `export SYNC_URL="${originUrl}/api/settings/ai-tunnel-url"\nexport AI_TUNNEL_SECRET="${secretForSnippet}"\nbash start_termux_chat.sh`;
+
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
       {ToastComponent}
 
-      {/* Title */}
+      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-indigo-900 to-slate-900 p-6 rounded-3xl text-white shadow-md">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
@@ -98,7 +207,7 @@ export default function AIConfigPage() {
             <h1 className="text-xl sm:text-2xl font-black">Cấu Hình OmniRoute AI</h1>
           </div>
           <p className="text-xs sm:text-sm text-indigo-200">
-            Quản lý và kiểm tra kết nối API OmniRoute cho trợ lý AI Hiệu trưởng, xếp lịch dạy thay & báo cáo
+            Đồng bộ tự động Cloudflare Tunnel từ điện thoại (Termux), Health Probe 90s &amp; Auto-Fallback
           </p>
         </div>
 
@@ -112,32 +221,124 @@ export default function AIConfigPage() {
         </button>
       </div>
 
-      {/* Guide Banner for Vercel Cloud vs Local OmniRoute */}
-      <div className="p-4 bg-amber-50 border-2 border-amber-300 rounded-3xl text-xs text-amber-950 space-y-2 shadow-2xs">
-        <div className="flex items-center gap-2 font-bold text-sm text-amber-900">
-          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
-          Giải thích lỗi: &ldquo;Không thể kết nối đến máy chủ OmniRoute API (http://localhost:20128/v1). Chi tiết: fetch failed&rdquo;
+      {/* Live Gateway Status Card */}
+      <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
+            <span
+              className={`w-2.5 h-2.5 rounded-full ${
+                diagnostics?.connected
+                  ? "bg-emerald-500"
+                  : diagnostics?.hasApiBase
+                  ? "bg-amber-500"
+                  : "bg-rose-500"
+              }`}
+            />
+            <span>
+              Trạng thái OmniRoute ĐT:{" "}
+              {diagnostics?.connected
+                ? "Đang trực tuyến (Live)"
+                : diagnostics?.hasApiBase
+                ? "Không phản hồi qua tunnel"
+                : "Chưa nhận URL tunnel"}
+            </span>
+          </div>
+          <div className="text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1 font-mono">
+            <span>active: {diagnostics?.activeModel || model}</span>
+            <span>primary: {diagnostics?.primaryModel || model}</span>
+            <span>fallback: {diagnostics?.fallbackModel || fallbackModel}</span>
+            <span>gateway: {diagnostics?.omnirouteGateway || "unconfigured"}</span>
+          </div>
         </div>
-        <p className="leading-relaxed">
-          Báo lỗi này xuất hiện vì <strong>trang web đang chạy trực tuyến trên Vercel Cloud (máy chủ đám mây)</strong>. Khi Vercel gọi vào <code className="bg-amber-200/70 font-mono px-1 rounded">localhost:20128</code>, máy chủ Vercel ở bên Mỹ đang tự tìm cổng 20128 của chính nó chứ <strong>không thể nối dây mạng về máy tính cá nhân của bạn</strong>.
-        </p>
 
-        <div className="bg-white p-3.5 rounded-2xl border border-amber-200 space-y-2">
-          <p className="font-bold text-amber-900">🛠️ CÁCH SỬA 1 (Dùng Cloudflare Tunnel hoặc Ngrok nối thiết bị chạy OmniRoute với Vercel):</p>
-          <ol className="list-decimal pl-5 space-y-1 text-slate-700">
-            <li>Trên máy tính hoặc điện thoại (Termux đang chạy OmniRoute cổng 20128), bật tunnel HTTPS cố định:
-              <code className="block bg-slate-900 text-emerald-400 p-2 rounded-xl font-mono my-1 font-bold">
-                cloudflared tunnel --url http://127.0.0.1:20128
+        <button
+          type="button"
+          onClick={() => void refreshDiagnostics(true)}
+          disabled={probing}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700 transition cursor-pointer disabled:opacity-50 shrink-0"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${probing ? "animate-spin" : ""}`} />
+          {probing ? "Đang Probe..." : "Probe ngay (cache 90s)"}
+        </button>
+      </div>
+
+      {/* Termux Method B Auto-Sync Panel */}
+      <div className="p-5 bg-sky-50/80 border-2 border-sky-200 rounded-3xl text-xs text-slate-800 space-y-3 shadow-2xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 font-extrabold text-sm text-sky-950">
+            <Smartphone className="w-5 h-5 text-sky-600 shrink-0" />
+            Phương án B: Điện thoại Termux tự đẩy Cloudflare URL về Web 24/24 (không cần Python)
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleRotateSecret()}
+            disabled={rotatingSecret}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-2xs transition cursor-pointer disabled:opacity-50 shrink-0"
+          >
+            <Shield className="w-3.5 h-3.5" />
+            {rotatingSecret
+              ? "Đang tạo..."
+              : hasTunnelSecret
+              ? "Đổi mã X-Tunnel-Secret"
+              : "Tạo mã X-Tunnel-Secret"}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-sky-900">
+          <span>Trạng thái khóa đồng bộ:</span>
+          {hasTunnelSecret ? (
+            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-mono font-bold border border-emerald-200">
+              Đã kích hoạt ({tunnelSecretMasked || "••••"})
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold border border-amber-200">
+              Chưa tạo — bấm &ldquo;Tạo mã X-Tunnel-Secret&rdquo; ở trên
+            </span>
+          )}
+        </div>
+
+        {freshTunnelSecret && (
+          <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-2xl flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="font-bold text-emerald-900">
+                Mã X-Tunnel-Secret mới (chỉ hiển thị lần này — hãy copy ngay):
+              </p>
+              <code className="font-mono text-emerald-800 font-bold break-all">
+                {freshTunnelSecret}
               </code>
-            </li>
-            <li>Hoặc dùng ngrok static domain: <code className="font-mono text-indigo-700 font-bold">ngrok http --domain=ten-domain.ngrok-free.app 20128</code></li>
-            <li>Dán đường link HTTPS đó vào ô <strong>1. Đường dẫn URL Cổng OmniRoute</strong> bên dưới dạng:
-              <code className="block bg-indigo-50 text-indigo-900 p-1.5 rounded font-mono my-1 font-bold">
-                https://omni.tenmiencuaban.com/v1
-              </code>
-            </li>
-            <li>Bấm <strong>&ldquo;💾 Lưu Cấu Hình&rdquo;</strong> và <strong>&ldquo;⚡ Thử kết nối AI&rdquo;</strong> để xác nhận kết nối thật!</li>
-          </ol>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopy("secret", freshTunnelSecret)}
+              className="px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-800 font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              {copiedKey === "secret" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedKey === "secret" ? "Đã chép" : "Chép"}
+            </button>
+          </div>
+        )}
+
+        <div className="bg-white p-3.5 rounded-2xl border border-sky-200 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-bold text-slate-800">
+              Chạy trên Termux điện thoại (`scripts/termux/start_termux_chat.sh`):
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleCopy("cmd", termuxQuickCmd)}
+              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+            >
+              {copiedKey === "cmd" ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+              {copiedKey === "cmd" ? "Đã chép" : "Chép lệnh"}
+            </button>
+          </div>
+          <pre className="bg-slate-900 text-emerald-400 p-3 rounded-xl font-mono text-[11px] overflow-x-auto leading-relaxed">
+            {termuxQuickCmd}
+          </pre>
+          <p className="text-[11px] text-slate-600">
+            Script sẽ giữ <code>omniroute</code> + <code>cloudflared</code> sống 24/24 (Watchdog 60s) và tự động gửi URL HTTPS mới lên{" "}
+            <code>/api/settings/ai-tunnel-url</code> mỗi khi tunnel đổi link.
+          </p>
         </div>
       </div>
 
@@ -162,11 +363,11 @@ export default function AIConfigPage() {
                 </>
               )}
             </span>
-            {testResult.latencyMs && (
+            {testResult.latencyMs ? (
               <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-white/70 border">
                 ⏱️ {testResult.latencyMs} ms
               </span>
-            )}
+            ) : null}
           </div>
 
           {testResult.success ? (
@@ -198,33 +399,20 @@ export default function AIConfigPage() {
             type="text"
             value={apiBase}
             onChange={(e) => setApiBase(e.target.value)}
-            placeholder="http://127.0.0.1:20128/v1"
+            placeholder="https://xxxx.trycloudflare.com"
             className="w-full p-3 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500"
             required
           />
           <p className="text-[11px] text-slate-500">
-            Địa chỉ OmniRoute đang chạy. Mặc định máy cục bộ: <code className="bg-slate-100 px-1 py-0.5 rounded">http://127.0.0.1:20128/v1</code>.
+            Được tự động cập nhật khi chạy <code>start_termux_chat.sh</code> hoặc dán thủ công URL HTTPS (hỗ trợ cả dạng có và không có <code>/v1</code>).
           </p>
-          {(apiBase.includes("127.0.0.1") || apiBase.includes("localhost")) && (
-            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900 leading-relaxed font-sans mt-1">
-              <strong>⚠️ Lưu ý quan trọng khi dùng trên Vercel Cloud:</strong>
-              <br />
-              Trang web đang chạy trên server Vercel (đám mây), vì vậy máy chủ Vercel <strong>không thể kết nối trực tiếp vào `127.0.0.1` trên máy tính cá nhân của bạn</strong>.
-              <br />
-              👉 Để kết nối OmniRoute local với Vercel, hãy mở Terminal trên máy bạn và chạy:
-              <code className="block bg-amber-100 p-1.5 rounded font-mono my-1 text-amber-950 font-bold">
-                npx localtunnel --port 20128
-              </code>
-              hoặc <code className="font-bold">ngrok http 20128</code>, sau đó dán URL được cấp (vd: <code className="font-bold">https://xyz.loca.lt/v1</code>) vào ô trên!
-            </div>
-          )}
         </div>
 
         {/* API Key */}
         <div className="space-y-1.5">
           <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
             <Key className="w-4 h-4 text-indigo-600" />
-            2. Khóa xác thực (API Key) *
+            2. Khóa xác thực OmniRoute (API Key) *
           </label>
           <input
             type="text"
@@ -235,15 +423,15 @@ export default function AIConfigPage() {
             required={!hasStoredKey}
           />
           <p className="text-[11px] text-slate-500">
-            Khóa API cấp bởi OmniRoute hoặc OpenAI (vd: <code className="bg-slate-100 px-1 py-0.5 rounded">sk-...</code>). Để nguyên giá trị đã che (<code className="bg-slate-100 px-1 py-0.5 rounded">••••</code>) nếu chỉ muốn giữ key cũ.
+            Để nguyên giá trị đã che (<code className="bg-slate-100 px-1 py-0.5 rounded">••••</code>) nếu giữ nguyên key đang dùng.
           </p>
         </div>
 
-        {/* Model Selection */}
+        {/* Primary Model Selection */}
         <div className="space-y-1.5">
           <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
             <Cpu className="w-4 h-4 text-indigo-600" />
-            3. Tên Mô hình AI (Module / Model Name) *
+            3. Mô hình Chính (Primary Model) *
           </label>
           <div className="flex flex-col sm:flex-row gap-3">
             <input
@@ -255,9 +443,13 @@ export default function AIConfigPage() {
               required
             />
 
-            {/* Quick model selectors */}
             <div className="flex items-center gap-1.5 shrink-0 overflow-x-auto">
-              {["agy/gemini-3.1-flash-lite", "gpt-4o-mini", "gemini-2.5-flash", "claude-3-5-sonnet", "deepseek-chat"].map((m) => (
+              {[
+                "agy/gemini-3.1-flash-lite",
+                "antigravity/gemini-3.7-flash-high",
+                "gemini-2.5-flash",
+                "gpt-4o-mini",
+              ].map((m) => (
                 <button
                   type="button"
                   key={m}
@@ -273,20 +465,54 @@ export default function AIConfigPage() {
               ))}
             </div>
           </div>
+        </div>
+
+        {/* Fallback Model Selection */}
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+            <Cpu className="w-4 h-4 text-emerald-600" />
+            4. Mô hình Dự phòng (Auto-Fallback Model)
+          </label>
+          <div className="flex flex-col sm:flex-row gap-3">
+            <input
+              type="text"
+              value={fallbackModel}
+              onChange={(e) => setFallbackModel(e.target.value)}
+              placeholder="antigravity/claude-sonnet-4-6"
+              className="w-full p-3 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500"
+            />
+
+            <div className="flex items-center gap-1.5 shrink-0 overflow-x-auto">
+              {["antigravity/claude-sonnet-4-6", "claude-3-5-sonnet", "deepseek-chat"].map((m) => (
+                <button
+                  type="button"
+                  key={m}
+                  onClick={() => setFallbackModel(m)}
+                  className={`text-[10px] font-bold px-2.5 py-2 rounded-xl border transition ${
+                    fallbackModel === m
+                      ? "bg-emerald-600 text-white border-emerald-600"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200 border-slate-200"
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          </div>
           <p className="text-[11px] text-slate-500">
-            Mô hình AI OmniRoute sẽ sử dụng để sinh văn bản (mặc định: <code className="bg-slate-100 px-1 py-0.5 rounded">agy/gemini-3.1-flash-lite</code>, hoặc <code className="bg-slate-100 px-1 py-0.5 rounded">gpt-4o-mini</code>, <code className="bg-slate-100 px-1 py-0.5 rounded">gemini-2.5-flash</code>, v.v.).
+            Tự động chuyển sang model này trước chunk đầu tiên nếu mô hình chính bị lỗi hoặc hết quota.
           </p>
         </div>
 
         {/* Help box */}
         <div className="p-4 bg-indigo-50/70 border border-indigo-100 rounded-2xl text-xs text-indigo-900 leading-relaxed space-y-1">
           <div className="font-bold flex items-center gap-1">
-            <HelpCircle className="w-4 h-4 text-indigo-600" /> Hướng dẫn nhanh OmniRoute:
+            <HelpCircle className="w-4 h-4 text-indigo-600" /> Hướng dẫn nhanh:
           </div>
           <ul className="list-disc pl-4 space-y-0.5 text-indigo-800">
-            <li>Bạn có thể nhập các thông số trực tiếp tại giao diện Web này mà không cần sửa file server hay khởi động lại web.</li>
+            <li>Dùng nút &ldquo;Tạo mã X-Tunnel-Secret&rdquo; ở trên, sau đó chạy <code>start_termux_chat.sh</code> trên điện thoại để web tự nhận link Cloudflare Tunnel 24/24.</li>
             <li>Bấm <strong>&ldquo;⚡ Thử kết nối AI&rdquo;</strong> ở góc trên bên phải để kiểm tra đường truyền thực tế.</li>
-            <li>Khi bấm <strong>&ldquo;💾 Lưu Cấu Hình&rdquo;</strong>, toàn bộ các tính năng AI trên web sẽ tự động sử dụng cấu hình mới nhất!</li>
+            <li>Khi bấm <strong>&ldquo;💾 Lưu Cấu Hình&rdquo;</strong>, mọi tính năng Chat AI trên web sẽ áp dụng ngay cấu hình mới nhất.</li>
           </ul>
         </div>
 

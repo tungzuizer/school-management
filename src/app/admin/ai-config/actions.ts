@@ -3,7 +3,18 @@
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { aiChatCompletion, getAISettings, maskApiKey } from "@/lib/ai-provider";
+import {
+  aiChatCompletion,
+  getAISettings,
+  getOmniRouteChatStatus,
+  invalidateOmniRouteProbeCache,
+  maskApiKey,
+} from "@/lib/ai-provider";
+import {
+  AI_TUNNEL_SECRET_SETTING_KEY,
+  generateTunnelSecretToken,
+  getExpectedTunnelSecret,
+} from "@/lib/ai-tunnel-auth";
 import { recordAuditLog } from "@/lib/audit-logger";
 import { revalidatePath } from "next/cache";
 
@@ -23,8 +34,12 @@ async function requireAiConfigAdmin() {
 export async function getAISettingsConfig() {
   try {
     await requireAiConfigAdmin();
-    const settings = await getAISettings();
+    const [settings, tunnelSecret] = await Promise.all([
+      getAISettings(),
+      getExpectedTunnelSecret(),
+    ]);
     const maskedApiKey = maskApiKey(settings.apiKey);
+    const maskedTunnelSecret = maskApiKey(tunnelSecret);
 
     return {
       success: true,
@@ -33,6 +48,9 @@ export async function getAISettingsConfig() {
         apiKey: maskedApiKey,
         hasApiKey: Boolean(maskedApiKey),
         model: settings.model,
+        fallbackModel: settings.fallbackModel,
+        hasTunnelSecret: Boolean(tunnelSecret),
+        tunnelSecretMasked: maskedTunnelSecret,
       },
     };
   } catch (error: unknown) {
@@ -45,6 +63,7 @@ export async function saveAISettingsConfig(data: {
   apiBase: string;
   apiKey: string;
   model: string;
+  fallbackModel?: string;
 }) {
   try {
     const session = await requireAiConfigAdmin();
@@ -52,6 +71,7 @@ export async function saveAISettingsConfig(data: {
     const cleanBase = data.apiBase.trim().replace(/\/$/, "");
     const cleanKey = data.apiKey.trim();
     const cleanModel = data.model.trim();
+    const cleanFallback = (data.fallbackModel || "").trim();
 
     if (!cleanBase) {
       return { success: false, error: "Vui lòng nhập URL Cổng OmniRoute" };
@@ -82,6 +102,16 @@ export async function saveAISettingsConfig(data: {
       }),
     ];
 
+    if (cleanFallback) {
+      ops.push(
+        prisma.systemSetting.upsert({
+          where: { key: "OMNIROUTE_FALLBACK_MODEL" },
+          update: { value: cleanFallback },
+          create: { key: "OMNIROUTE_FALLBACK_MODEL", value: cleanFallback },
+        })
+      );
+    }
+
     // Only overwrite stored API key if user actually entered a new non-masked key
     const isMaskedOrEmpty = !cleanKey || cleanKey.includes("••••") || cleanKey === "CHANGEME";
     if (!isMaskedOrEmpty) {
@@ -95,6 +125,7 @@ export async function saveAISettingsConfig(data: {
     }
 
     await prisma.$transaction(ops);
+    invalidateOmniRouteProbeCache();
 
     await recordAuditLog({
       userId: session.user.id,
@@ -114,6 +145,46 @@ export async function saveAISettingsConfig(data: {
     console.error("Error saving AI settings:", error);
     const message = error instanceof Error ? error.message : "";
     return { success: false, error: "Lỗi lưu cấu hình: " + message };
+  }
+}
+
+export async function rotateTunnelSecretAction() {
+  try {
+    const session = await requireAiConfigAdmin();
+    const newSecret = generateTunnelSecretToken();
+
+    await prisma.systemSetting.upsert({
+      where: { key: AI_TUNNEL_SECRET_SETTING_KEY },
+      update: { value: newSecret },
+      create: { key: AI_TUNNEL_SECRET_SETTING_KEY, value: newSecret },
+    });
+
+    await recordAuditLog({
+      userId: session.user.id,
+      userName: session.user.name || "Hiệu trưởng",
+      userRole: session.user.role || "ADMIN",
+      action: "UPDATE",
+      entityName: "SystemSetting",
+      entityId: AI_TUNNEL_SECRET_SETTING_KEY,
+      description: "Tạo / xoay vòng khóa đồng bộ Termux X-Tunnel-Secret",
+    });
+
+    revalidatePath("/admin/ai-config");
+    return { success: true, secret: newSecret, masked: maskApiKey(newSecret) };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Không thể tạo khóa tunnel";
+    return { success: false, error: message };
+  }
+}
+
+export async function getLiveGatewayDiagnostics(force = false) {
+  try {
+    await requireAiConfigAdmin();
+    const status = await getOmniRouteChatStatus({ probe: true, force });
+    return { success: true, status };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Không kiểm tra được trạng thái gateway";
+    return { success: false, error: message };
   }
 }
 

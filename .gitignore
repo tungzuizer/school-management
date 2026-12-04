@@ -117,6 +117,8 @@ anh/
 *.wav
 
 # Video / Audio Generation Scripts & Pipelines (Local Only)
-scripts/
+scripts/*
+!scripts/termux/
+!scripts/termux/**
 pipeline.sh
 

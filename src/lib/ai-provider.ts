@@ -9,9 +9,22 @@
 import prisma from "@/lib/prisma";
 import { AI_DATA_INTEGRITY_SYSTEM_PROMPT, anonymizePIIForAI } from "@/lib/ai/data-integrity";
 
+export const DEFAULT_PRIMARY_MODEL = "agy/gemini-3.1-flash-lite";
+export const DEFAULT_FALLBACK_MODEL = "antigravity/claude-sonnet-4-6";
+export const PROBE_CACHE_TTL_MS = 90_000;
+const FIRST_TOKEN_TIMEOUT_MS = 18_000;
+const STREAM_IDLE_TIMEOUT_MS = 30_000;
+const HEALTH_PROBE_TIMEOUT_MS = 4_000;
+const MODELS_PING_TIMEOUT_MS = 3_000;
+
+export interface ChatMessageInput {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
 export interface AIChatParams {
   prompt?: string;
-  messages?: { role: "system" | "user" | "assistant"; content: string }[];
+  messages?: ChatMessageInput[];
   model?: string;
   max_tokens?: number;
   temperature?: number;
@@ -25,7 +38,102 @@ export interface AIChatResult {
   text: string;
   error: string | null;
   provider?: "omniroute" | "gemini" | "offline-fallback";
+  modelUsed?: string;
   fallbackReason?: string | null;
+}
+
+export interface ModelHealthInfo {
+  available: boolean;
+  lastTested: number;
+  status: string;
+  error: string | null;
+}
+
+export interface OmniRouteChatStatus {
+  connected: boolean;
+  hasApiBase: boolean;
+  isLocalUrlOnCloud: boolean;
+  tunnelUrl: string;
+  activeModel: string;
+  primaryModel: string;
+  fallbackModel: string;
+  omnirouteGateway: "connected" | "unreachable" | "unconfigured";
+  modelHealth: Record<string, ModelHealthInfo>;
+}
+
+const modelHealthCache: Record<string, ModelHealthInfo> = {};
+let currentActiveModelState: string = DEFAULT_PRIMARY_MODEL;
+
+export function invalidateOmniRouteProbeCache(): void {
+  for (const key of Object.keys(modelHealthCache)) {
+    delete modelHealthCache[key];
+  }
+}
+
+export function resolveOmniRouteChatEndpoint(rawBase: string): string {
+  const clean = rawBase.trim().replace(/\/$/, "");
+  if (clean.endsWith("/chat/completions")) return clean;
+  if (clean.endsWith("/v1")) return `${clean}/chat/completions`;
+  return `${clean}/v1/chat/completions`;
+}
+
+export function resolveOmniRouteModelsEndpoint(rawBase: string): string {
+  const clean = rawBase.trim().replace(/\/$/, "");
+  if (clean.endsWith("/chat/completions")) {
+    return `${clean.slice(0, -"/chat/completions".length)}/models`;
+  }
+  if (clean.endsWith("/v1")) return `${clean}/models`;
+  return `${clean}/v1/models`;
+}
+
+export function getOmniRouteHeaders(apiKey: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "bypass-tunnel-reminder": "true",
+    "ngrok-skip-browser-warning": "true",
+    "User-Agent": "SchoolManagementAI/1.0",
+  };
+  if (apiKey && apiKey !== "CHANGEME") {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+  return headers;
+}
+
+/**
+ * Algorithm 2: Sliding Window Context Management (maxTurns=12, maxChars=16000)
+ * Preserves the newest user turn and optional systemPrompt while bounding payload size over mobile tunnels.
+ */
+export function buildSlidingWindowMessages(
+  rawHistory: ChatMessageInput[],
+  systemPrompt?: string,
+  maxTurns = 12,
+  maxChars = 16_000
+): ChatMessageInput[] {
+  const valid = rawHistory
+    .filter((m) => (m.role === "user" || m.role === "assistant") && Boolean(m.content?.trim()))
+    .map((m) => ({
+      role: m.role,
+      content: anonymizePIIForAI(m.content.trim()),
+    }));
+
+  const sliced = valid.slice(-Math.max(1, maxTurns));
+  const bounded: ChatMessageInput[] = [];
+  let totalChars = 0;
+
+  // Walk backwards so newest turns (and at least the latest message) are always preserved
+  for (let i = sliced.length - 1; i >= 0; i -= 1) {
+    const msg = sliced[i];
+    if (bounded.length > 0 && totalChars + msg.content.length > maxChars) {
+      break;
+    }
+    bounded.unshift(msg);
+    totalChars += msg.content.length;
+  }
+
+  if (systemPrompt?.trim()) {
+    return [{ role: "system", content: systemPrompt.trim() }, ...bounded];
+  }
+  return bounded;
 }
 
 function isLocalhostUrl(url: string): boolean {
@@ -61,7 +169,14 @@ export async function getAISettings() {
   try {
     const settings = await prisma.systemSetting.findMany({
       where: {
-        key: { in: ["OMNIROUTE_API_BASE", "OMNIROUTE_API_KEY", "OMNIROUTE_MODEL"] },
+        key: {
+          in: [
+            "OMNIROUTE_API_BASE",
+            "OMNIROUTE_API_KEY",
+            "OMNIROUTE_MODEL",
+            "OMNIROUTE_FALLBACK_MODEL",
+          ],
+        },
       },
     });
 
@@ -88,7 +203,11 @@ export async function getAISettings() {
         settingsMap["OMNIROUTE_MODEL"] ||
         process.env.OMNIROUTE_MODEL ||
         process.env.OPENAI_MODEL ||
-        "agy/gemini-3.1-flash-lite",
+        DEFAULT_PRIMARY_MODEL,
+      fallbackModel:
+        settingsMap["OMNIROUTE_FALLBACK_MODEL"] ||
+        process.env.OMNIROUTE_FALLBACK_MODEL ||
+        DEFAULT_FALLBACK_MODEL,
     };
   } catch {
     const rawConfiguredBase = process.env.OMNIROUTE_API_BASE || process.env.OPENAI_API_BASE || "";
@@ -96,8 +215,235 @@ export async function getAISettings() {
       apiBase: normalizeBase(rawConfiguredBase),
       isLocalUrlOnCloud: Boolean(rawConfiguredBase && isCloudRuntime && isLocalhostUrl(rawConfiguredBase)),
       apiKey: process.env.OMNIROUTE_API_KEY || process.env.OPENAI_API_KEY || "CHANGEME",
-      model: process.env.OMNIROUTE_MODEL || process.env.OPENAI_MODEL || "agy/gemini-3.1-flash-lite",
+      model: process.env.OMNIROUTE_MODEL || process.env.OPENAI_MODEL || DEFAULT_PRIMARY_MODEL,
+      fallbackModel: process.env.OMNIROUTE_FALLBACK_MODEL || DEFAULT_FALLBACK_MODEL,
     };
+  }
+}
+
+function getCandidateModels(
+  preferredModel: string | undefined,
+  primaryModel: string,
+  fallbackModel: string
+): string[] {
+  return Array.from(
+    new Set(
+      [preferredModel, currentActiveModelState, primaryModel, fallbackModel]
+        .map((m) => (m || "").trim())
+        .filter(Boolean)
+    )
+  );
+}
+
+/**
+ * Algorithm 1: Proactive Health Probe with 90-second cache.
+ */
+export async function probeModelHealth(
+  apiBase: string,
+  apiKey: string,
+  modelName: string,
+  forceCheck = false
+): Promise<boolean> {
+  const existing = modelHealthCache[modelName] || {
+    available: true,
+    lastTested: 0,
+    status: "untested",
+    error: null,
+  };
+  modelHealthCache[modelName] = existing;
+
+  const now = Date.now();
+  if (!forceCheck && existing.lastTested > 0 && now - existing.lastTested < PROBE_CACHE_TTL_MS) {
+    return existing.available;
+  }
+
+  const endpoint = resolveOmniRouteChatEndpoint(apiBase);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HEALTH_PROBE_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: getOmniRouteHeaders(apiKey),
+      body: JSON.stringify({
+        model: modelName,
+        max_tokens: 1,
+        stream: false,
+        messages: [{ role: "user", content: "1" }],
+      }),
+      signal: controller.signal,
+    });
+
+    existing.lastTested = now;
+    if (res.ok) {
+      existing.available = true;
+      existing.status = "ready";
+      existing.error = null;
+      return true;
+    }
+
+    const bodyText = await res.text().catch(() => "");
+    existing.available = false;
+    existing.status = `http_${res.status}`;
+    existing.error = bodyText.slice(0, 200) || `HTTP ${res.status}`;
+    return false;
+  } catch (err: unknown) {
+    existing.lastTested = now;
+    existing.available = false;
+    existing.status = err instanceof Error && err.name === "AbortError" ? "timeout" : "error";
+    existing.error = err instanceof Error ? err.message : String(err);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function getOmniRouteChatStatus(options?: {
+  probe?: boolean;
+  force?: boolean;
+}): Promise<OmniRouteChatStatus> {
+  const settings = await getAISettings();
+  const cleanBase = settings.apiBase.trim().replace(/\/$/, "");
+  const primaryModel = settings.model;
+  const fallbackModel = settings.fallbackModel;
+
+  if (!cleanBase) {
+    return {
+      connected: false,
+      hasApiBase: false,
+      isLocalUrlOnCloud: settings.isLocalUrlOnCloud,
+      tunnelUrl: "",
+      activeModel: primaryModel,
+      primaryModel,
+      fallbackModel,
+      omnirouteGateway: "unconfigured",
+      modelHealth: { ...modelHealthCache },
+    };
+  }
+
+  let gatewayReachable = false;
+  const pingController = new AbortController();
+  const pingTimer = setTimeout(() => pingController.abort(), MODELS_PING_TIMEOUT_MS);
+
+  try {
+    const modelsRes = await fetch(resolveOmniRouteModelsEndpoint(cleanBase), {
+      method: "GET",
+      headers: getOmniRouteHeaders(settings.apiKey),
+      signal: pingController.signal,
+    });
+    gatewayReachable = modelsRes.ok;
+  } catch {
+    gatewayReachable = false;
+  } finally {
+    clearTimeout(pingTimer);
+  }
+
+  let connected = gatewayReachable;
+  let activeModel =
+    currentActiveModelState === fallbackModel || currentActiveModelState === primaryModel
+      ? currentActiveModelState
+      : primaryModel;
+
+  if (options?.probe && gatewayReachable) {
+    const primaryReady = await probeModelHealth(cleanBase, settings.apiKey, primaryModel, Boolean(options.force));
+    if (primaryReady) {
+      activeModel = primaryModel;
+      connected = true;
+    } else if (fallbackModel && fallbackModel !== primaryModel) {
+      const fallbackReady = await probeModelHealth(cleanBase, settings.apiKey, fallbackModel, Boolean(options.force));
+      if (fallbackReady) {
+        activeModel = fallbackModel;
+        connected = true;
+      } else {
+        connected = false;
+      }
+    } else {
+      connected = false;
+    }
+    currentActiveModelState = activeModel;
+  }
+
+  return {
+    connected,
+    hasApiBase: true,
+    isLocalUrlOnCloud: settings.isLocalUrlOnCloud,
+    tunnelUrl: cleanBase,
+    activeModel,
+    primaryModel,
+    fallbackModel,
+    omnirouteGateway: gatewayReachable ? "connected" : "unreachable",
+    modelHealth: {
+      [primaryModel]: modelHealthCache[primaryModel] || {
+        available: true,
+        lastTested: 0,
+        status: "untested",
+        error: null,
+      },
+      ...(fallbackModel && fallbackModel !== primaryModel
+        ? {
+            [fallbackModel]: modelHealthCache[fallbackModel] || {
+              available: true,
+              lastTested: 0,
+              status: "untested",
+              error: null,
+            },
+          }
+        : {}),
+    },
+  };
+}
+
+function prepareAIMessages(params: AIChatParams): ChatMessageInput[] {
+  const rawMessages: ChatMessageInput[] =
+    params.messages ||
+    (params.prompt ? [{ role: "user" as const, content: params.prompt }] : []);
+
+  if (rawMessages.length === 0) return [];
+
+  const strictDataIntegrity = params.strictDataIntegrity !== false;
+  const systemMsgs = rawMessages.filter((m) => m.role === "system");
+  const historyMsgs = rawMessages.filter((m) => m.role !== "system");
+
+  let baseSystem = systemMsgs.map((m) => m.content).join("\n\n").trim();
+  if (strictDataIntegrity) {
+    if (!baseSystem) {
+      baseSystem = AI_DATA_INTEGRITY_SYSTEM_PROMPT;
+    } else if (!baseSystem.includes("AI DATA INTEGRITY POLICY")) {
+      baseSystem = `${AI_DATA_INTEGRITY_SYSTEM_PROMPT}\n\n${baseSystem}`;
+    }
+  }
+
+  return buildSlidingWindowMessages(historyMsgs, baseSystem || undefined);
+}
+
+function resolveEffectiveCandidates(
+  preferredModel: string | undefined,
+  primaryModel: string,
+  fallbackModel: string
+): string[] {
+  const now = Date.now();
+  const primaryHealth = modelHealthCache[primaryModel];
+  const primaryRecentlyFailed =
+    primaryHealth &&
+    !primaryHealth.available &&
+    now - primaryHealth.lastTested < PROBE_CACHE_TTL_MS;
+
+  const baseOrder = primaryRecentlyFailed
+    ? [preferredModel, currentActiveModelState, fallbackModel, primaryModel]
+    : [preferredModel, primaryModel, fallbackModel];
+
+  return getCandidateModels(baseOrder[0], baseOrder[1] || primaryModel, baseOrder[2] || fallbackModel);
+}
+
+function recordModelOutcome(modelName: string, ok: boolean, status: string, error: string | null) {
+  modelHealthCache[modelName] = {
+    available: ok,
+    lastTested: Date.now(),
+    status,
+    error,
+  };
+  if (ok) {
+    currentActiveModelState = modelName;
   }
 }
 
@@ -113,16 +459,15 @@ export async function aiChatCompletion(params: AIChatParams): Promise<AIChatResu
   }
 
   const currentSettings = await getAISettings();
-
   const apiKey = currentSettings.apiKey;
   const rawBase = currentSettings.apiBase.trim().replace(/\/$/, "");
-  const model = params.model || currentSettings.model;
-  const strictDataIntegrity = params.strictDataIntegrity !== false;
+  const candidates = resolveEffectiveCandidates(
+    params.model,
+    currentSettings.model,
+    currentSettings.fallbackModel
+  );
 
-  let messages =
-    params.messages ||
-    (params.prompt ? [{ role: "user" as const, content: params.prompt }] : []);
-
+  const messages = prepareAIMessages(params);
   if (messages.length === 0) {
     return {
       success: false,
@@ -131,103 +476,64 @@ export async function aiChatCompletion(params: AIChatParams): Promise<AIChatResu
     };
   }
 
-  // Scrub PII from non-system messages; only enforce strict record-ID policy when requested
-  const hasSystemPrompt = messages.some((m) => m.role === "system");
-  if (strictDataIntegrity) {
-    if (!hasSystemPrompt) {
-      messages = [
-        { role: "system", content: AI_DATA_INTEGRITY_SYSTEM_PROMPT },
-        ...messages.map((m) => ({
-          ...m,
-          content: m.role !== "system" ? anonymizePIIForAI(m.content) : m.content,
-        })),
-      ];
-    } else {
-      messages = messages.map((m) => {
-        if (m.role === "system") {
-          if (!m.content.includes("AI DATA INTEGRITY POLICY")) {
-            return {
-              ...m,
-              content: `${AI_DATA_INTEGRITY_SYSTEM_PROMPT}\n\n${m.content}`,
-            };
-          }
-          return m;
-        }
-        return {
-          ...m,
-          content: anonymizePIIForAI(m.content),
-        };
-      });
-    }
-  } else {
-    messages = messages.map((m) => ({
-      ...m,
-      content: m.role !== "system" ? anonymizePIIForAI(m.content) : m.content,
-    }));
-  }
-
   let omnirouteError: string | null = null;
   if (!rawBase) {
     omnirouteError = currentSettings.isLocalUrlOnCloud
       ? "URL OmniRoute đang để localhost/127.0.0.1 nên server Vercel không thể gọi về thiết bị của bạn. Hãy dùng URL HTTPS từ Cloudflare Tunnel hoặc ngrok."
       : "Chưa cấu hình URL OmniRoute (OMNIROUTE_API_BASE). Hãy nhập URL tunnel HTTPS tại /admin/ai-config.";
   } else {
-    const endpoint = rawBase.endsWith("/chat/completions")
-      ? rawBase
-      : rawBase.endsWith("/v1")
-      ? rawBase + "/chat/completions"
-      : rawBase + "/v1/chat/completions";
-
+    const endpoint = resolveOmniRouteChatEndpoint(rawBase);
     const defaultTimeout = Number(process.env.OMNIROUTE_TIMEOUT_MS) || 25000;
     const timeoutMs = Math.max(1000, Math.min(55000, params.timeoutMs ?? defaultTimeout));
 
-    try {
+    for (const modelName of candidates) {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + apiKey,
-          "bypass-tunnel-reminder": "true",
-          "ngrok-skip-browser-warning": "true",
-          "User-Agent": "SchoolManagementAI/1.0",
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: params.max_tokens || 2048,
-          temperature: params.temperature ?? 0.7,
-          stream: false,
-          messages,
-        }),
-        signal: controller.signal,
-      });
+      try {
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: getOmniRouteHeaders(apiKey),
+          body: JSON.stringify({
+            model: modelName,
+            max_tokens: params.max_tokens || 2048,
+            temperature: params.temperature ?? 0.7,
+            stream: false,
+            messages,
+          }),
+          signal: controller.signal,
+        });
 
-      clearTimeout(timeoutId);
+        clearTimeout(timeoutId);
 
-      if (response.ok) {
-        const data = await response.json();
-        const text =
-          data?.choices?.[0]?.message?.content ||
-          data?.candidates?.[0]?.content?.parts?.[0]?.text ||
-          "";
+        if (response.ok) {
+          const data = await response.json();
+          const text =
+            data?.choices?.[0]?.message?.content ||
+            data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+            "";
 
-        if (text) {
-          return { success: true, text, error: null, provider: "omniroute" };
+          if (text) {
+            recordModelOutcome(modelName, true, "ready", null);
+            return { success: true, text, error: null, provider: "omniroute", modelUsed: modelName };
+          }
+          omnirouteError = `OmniRoute (${modelName}) phản hồi rỗng.`;
+          recordModelOutcome(modelName, false, "empty", omnirouteError);
+        } else {
+          const errBody = await response.text().catch(() => "");
+          omnirouteError = `OmniRoute (${modelName}) trả về HTTP ${response.status}${errBody ? `: ${errBody.slice(0, 180)}` : ""}`;
+          recordModelOutcome(modelName, false, `http_${response.status}`, omnirouteError);
         }
-        omnirouteError = "OmniRoute phản hồi thành công nhưng nội dung trả về rỗng.";
-      } else {
-        const errBody = await response.text().catch(() => "");
-        omnirouteError = `OmniRoute trả về HTTP ${response.status}${errBody ? `: ${errBody.slice(0, 180)}` : ""}`;
+      } catch (error: unknown) {
+        clearTimeout(timeoutId);
+        const msg = error instanceof Error ? error.message : String(error);
+        const isTimeout = error instanceof Error && error.name === "AbortError";
+        omnirouteError = isTimeout
+          ? `Quá thời gian chờ OmniRoute (${timeoutMs}ms, model ${modelName}). Kiểm tra lại tunnel trên điện thoại.`
+          : `Không kết nối được OmniRoute (${endpoint}, model ${modelName}): ${msg}`;
+        recordModelOutcome(modelName, false, isTimeout ? "timeout" : "error", omnirouteError);
+        console.error(`[OmniRoute Error - ${modelName}]:`, error);
       }
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error);
-      const isTimeout = error instanceof Error && error.name === "AbortError";
-      omnirouteError = isTimeout
-        ? `Quá thời gian chờ OmniRoute (${timeoutMs}ms). Kiểm tra lại tunnel trên điện thoại hoặc chọn model phản hồi nhanh hơn.`
-        : `Không kết nối được OmniRoute (${endpoint}): ${msg}`;
-      console.error("[OmniRoute Connection Error]:", error);
     }
   }
 
@@ -262,7 +568,7 @@ export async function aiChatCompletion(params: AIChatParams): Promise<AIChatResu
         const geminiData = await geminiRes.json();
         const text = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (text) {
-          return { success: true, text, error: null, provider: "gemini" };
+          return { success: true, text, error: null, provider: "gemini", modelUsed: "gemini-1.5-flash" };
         }
       }
     } catch (geminiErr) {
@@ -276,8 +582,254 @@ export async function aiChatCompletion(params: AIChatParams): Promise<AIChatResu
     text: localResponse,
     error: null,
     provider: "offline-fallback",
+    modelUsed: "offline-fallback",
     fallbackReason: omnirouteError,
   };
+}
+
+function encodeSseEvent(event: string | null, data: unknown): Uint8Array {
+  const encoder = new TextEncoder();
+  const payload = typeof data === "string" ? data : JSON.stringify(data);
+  const lines = event ? `event: ${event}\ndata: ${payload}\n\n` : `data: ${payload}\n\n`;
+  return encoder.encode(lines);
+}
+
+/**
+ * Algorithm 3: Real-time SSE Streaming with 18s TTFB timeout, 30s idle chunk timeout,
+ * and automatic pre-first-token fallback from Primary -> Fallback model.
+ */
+export function createOmniRouteSSEStream(
+  params: AIChatParams,
+  externalSignal?: AbortSignal
+): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const sendMeta = (meta: Record<string, unknown>) => {
+        controller.enqueue(encodeSseEvent("meta", meta));
+      };
+      const sendDelta = (delta: string) => {
+        if (delta) controller.enqueue(encodeSseEvent(null, { delta }));
+      };
+      const sendDone = () => {
+        controller.enqueue(encodeSseEvent(null, "[DONE]"));
+        controller.close();
+      };
+
+      try {
+        const messages = prepareAIMessages(params);
+        if (messages.length === 0) {
+          controller.enqueue(encodeSseEvent("error", { error: "Nội dung yêu cầu bị rỗng." }));
+          sendDone();
+          return;
+        }
+
+        if (process.env.NODE_ENV === "test" || process.env.VITEST) {
+          const mockText = generateLocalSmartAIResponse(params);
+          sendMeta({ model_used: "offline-fallback", provider: "offline-fallback", fallback_reason: null });
+          sendDelta(mockText);
+          sendDone();
+          return;
+        }
+
+        const currentSettings = await getAISettings();
+        const rawBase = currentSettings.apiBase.trim().replace(/\/$/, "");
+        const candidates = resolveEffectiveCandidates(
+          params.model,
+          currentSettings.model,
+          currentSettings.fallbackModel
+        );
+
+        let omnirouteError: string | null = null;
+
+        if (!rawBase) {
+          omnirouteError = currentSettings.isLocalUrlOnCloud
+            ? "URL OmniRoute đang để localhost/127.0.0.1 nên server Vercel không thể gọi về thiết bị của bạn. Hãy dùng URL HTTPS từ Cloudflare Tunnel hoặc ngrok."
+            : "Chưa cấu hình URL OmniRoute (OMNIROUTE_API_BASE). Hãy nhập URL tunnel HTTPS tại /admin/ai-config.";
+        } else {
+          const endpoint = resolveOmniRouteChatEndpoint(rawBase);
+
+          for (const modelName of candidates) {
+            if (externalSignal?.aborted) {
+              sendDone();
+              return;
+            }
+
+            let firstTokenSent = false;
+            const reqController = new AbortController();
+            const onExternalAbort = () => reqController.abort();
+            externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+
+            let activeTimer: ReturnType<typeof setTimeout> | null = setTimeout(
+              () => reqController.abort(),
+              FIRST_TOKEN_TIMEOUT_MS
+            );
+
+            const resetIdleTimer = () => {
+              if (activeTimer) clearTimeout(activeTimer);
+              activeTimer = setTimeout(() => reqController.abort(), STREAM_IDLE_TIMEOUT_MS);
+            };
+
+            try {
+              const upstream = await fetch(endpoint, {
+                method: "POST",
+                headers: getOmniRouteHeaders(currentSettings.apiKey),
+                body: JSON.stringify({
+                  model: modelName,
+                  max_tokens: params.max_tokens || 2048,
+                  temperature: params.temperature ?? 0.7,
+                  stream: true,
+                  messages,
+                }),
+                signal: reqController.signal,
+              });
+
+              if (!upstream.ok || !upstream.body) {
+                const errBody = await upstream.text().catch(() => "");
+                omnirouteError = `OmniRoute (${modelName}) HTTP ${upstream.status}${errBody ? `: ${errBody.slice(0, 160)}` : ""}`;
+                recordModelOutcome(modelName, false, `http_${upstream.status}`, omnirouteError);
+                continue;
+              }
+
+              const contentType = upstream.headers.get("content-type") || "";
+              if (contentType.includes("application/json")) {
+                const jsonData = await upstream.json();
+                const fullText =
+                  jsonData?.choices?.[0]?.message?.content ||
+                  jsonData?.candidates?.[0]?.content?.parts?.[0]?.text ||
+                  "";
+                if (fullText) {
+                  recordModelOutcome(modelName, true, "ready", null);
+                  sendMeta({ model_used: modelName, provider: "omniroute", fallback_reason: null });
+                  sendDelta(fullText);
+                  sendDone();
+                  return;
+                }
+                omnirouteError = `OmniRoute (${modelName}) phản hồi JSON rỗng.`;
+                recordModelOutcome(modelName, false, "empty", omnirouteError);
+                continue;
+              }
+
+              const reader = upstream.body.getReader();
+              const decoder = new TextDecoder("utf-8");
+              let sseBuffer = "";
+              let sawUpstreamDone = false;
+
+              while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                if (firstTokenSent) {
+                  resetIdleTimer();
+                }
+
+                sseBuffer += decoder.decode(value, { stream: true });
+                const lines = sseBuffer.split(/\r?\n/);
+                sseBuffer = lines.pop() ?? "";
+
+                for (const rawLine of lines) {
+                  const trimmed = rawLine.trim();
+                  if (!trimmed || trimmed.startsWith(":")) continue;
+                  if (!trimmed.startsWith("data:")) continue;
+
+                  const dataStr = trimmed.slice(5).trim();
+                  if (dataStr === "[DONE]") {
+                    sawUpstreamDone = true;
+                    break;
+                  }
+
+                  try {
+                    const parsed = JSON.parse(dataStr);
+                    const chunkText =
+                      parsed?.choices?.[0]?.delta?.content ??
+                      parsed?.choices?.[0]?.message?.content ??
+                      parsed?.candidates?.[0]?.content?.parts?.[0]?.text ??
+                      "";
+                    if (typeof chunkText === "string" && chunkText.length > 0) {
+                      if (!firstTokenSent) {
+                        firstTokenSent = true;
+                        recordModelOutcome(modelName, true, "ready", null);
+                        sendMeta({ model_used: modelName, provider: "omniroute", fallback_reason: null });
+                        resetIdleTimer();
+                      }
+                      sendDelta(chunkText);
+                    }
+                  } catch {
+                    // Ignore partial or non-JSON keepalive payloads
+                  }
+                }
+
+                if (sawUpstreamDone) break;
+              }
+
+              if (firstTokenSent) {
+                sendDone();
+                return;
+              }
+
+              omnirouteError = `OmniRoute (${modelName}) không trả về token nào.`;
+              recordModelOutcome(modelName, false, "empty_stream", omnirouteError);
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : String(err);
+              const isTimeout = err instanceof Error && err.name === "AbortError";
+
+              if (externalSignal?.aborted) {
+                if (firstTokenSent) {
+                  sendDone();
+                  return;
+                }
+                sendDone();
+                return;
+              }
+
+              if (firstTokenSent) {
+                // Mid-stream drop after first token: NEVER switch model mid-sentence
+                sendDelta("\n\n⚠️ [Kết nối tới OmniRoute bị ngắt giữa chừng.]");
+                sendDone();
+                return;
+              }
+
+              omnirouteError = isTimeout
+                ? `Hết thời gian chờ phản hồi đầu tiên (${FIRST_TOKEN_TIMEOUT_MS}ms, model ${modelName}).`
+                : `Lỗi kết nối OmniRoute (${modelName}): ${msg}`;
+              recordModelOutcome(modelName, false, isTimeout ? "timeout" : "error", omnirouteError);
+            } finally {
+              if (activeTimer) clearTimeout(activeTimer);
+              externalSignal?.removeEventListener("abort", onExternalAbort);
+            }
+          }
+        }
+
+        // All OmniRoute models failed before first token: try Gemini or graceful offline fallback
+        const fallbackResult = await aiChatCompletion({
+          ...params,
+          messages,
+          requireLiveProvider: params.requireLiveProvider,
+        });
+
+        if (!fallbackResult.success) {
+          controller.enqueue(
+            encodeSseEvent("error", { error: fallbackResult.error || omnirouteError || "Lỗi kết nối AI." })
+          );
+          sendDone();
+          return;
+        }
+
+        sendMeta({
+          model_used: fallbackResult.modelUsed || fallbackResult.provider || "offline-fallback",
+          provider: fallbackResult.provider || "offline-fallback",
+          fallback_reason: fallbackResult.fallbackReason || omnirouteError,
+        });
+        sendDelta(fallbackResult.text);
+        sendDone();
+      } catch (outerErr: unknown) {
+        controller.enqueue(
+          encodeSseEvent("error", {
+            error: outerErr instanceof Error ? outerErr.message : "Lỗi xử lý luồng chat AI.",
+          })
+        );
+        sendDone();
+      }
+    },
+  });
 }
 
 function generateLocalSmartAIResponse(params: AIChatParams): string {
